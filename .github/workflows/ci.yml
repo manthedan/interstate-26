@@ -1,0 +1,28 @@
+name: Playable
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_playable_public.py
+      - run: bash tools/test_native.sh
+      - run: bash tools/test_native.sh --sanitize
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '6.0.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 tools/lift/build_runtime_wasm.py
+      - run: python3 tools/lift/build_static_site.py --out dist
+      - run: bash tools/test_site.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playable-site
+          path: dist/
+          if-no-files-found: error

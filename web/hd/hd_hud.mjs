@@ -1,0 +1,754 @@
+import { cockpitLayout, drawCockpitOverlay } from './hd_cockpit_view.mjs';
+
+const amber = '#ffb54d',
+  cream = '#ffe5b0',
+  green = '#9eff8a',
+  dark = '#151b13';
+const pi = Math.PI,
+  tau = 2 * pi,
+  compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const clamp = (n) => Math.max(0, Math.min(1, n));
+
+export function createHdHudOverlay(canvas, atlas) {
+  const c = canvas.getContext('2d');
+  function arc(x, y, r, start, end, color, width = 1) {
+    c.beginPath();
+    c.arc(x, y, r, start, end);
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.stroke();
+  }
+  function disc(x, y, r, color) {
+    c.beginPath();
+    c.arc(x, y, r, 0, tau);
+    c.fillStyle = color;
+    c.fill();
+  }
+  function line(x, y, a, b, color, width = 1) {
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(a, b);
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.stroke();
+  }
+  function label(text, x, y, color = cream, size = 12) {
+    c.fillStyle = color;
+    c.font = 'bold ' + size + 'px monospace';
+    c.fillText(text, x, y);
+  }
+  function panel(x, y, w, h, r = 6) {
+    c.beginPath();
+    c.roundRect(x, y, w, h, r);
+    c.fillStyle = 'rgba(19,22,16,.89)';
+    c.fill();
+    c.strokeStyle = '#ccb58188';
+    c.lineWidth = 1;
+    c.stroke();
+  }
+  function banner(toast, w, slot) {
+    const title = toast?.title || toast?.text;
+    if (!title) return;
+    const fade = clamp((toast.remainingMs ?? 350) / 350);
+    const alpha = clamp(toast.alpha ?? fade * fade * (3 - 2 * fade));
+    if (!alpha) return;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(w / 2, slot ? slot.y + slot.height / 2 : 134);
+    const subtitle = toast.subtitle;
+    const width = Math.min(slot?.width ?? w - 490, 100 + Math.max(180, title.length * 10, (subtitle?.length || 0) * 7));
+    const radius = subtitle ? 23 : 17;
+    c.beginPath();
+    c.roundRect(-width / 2, -radius, width, radius * 2, radius);
+    c.fillStyle = amber;
+    c.fill();
+    c.clip();
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      c.translate(width / 2 - 44, 0);
+      c.rotate(0.32);
+      for (const color of ['#842e25', '#d74924', '#ff782d']) {
+        c.fillStyle = color;
+        c.fillRect(0, -32, 7, 64);
+        c.translate(9, 0);
+      }
+      c.restore();
+    }
+    // Keep long preset names inside the stripes.
+    c.font = 'bold 16px monospace';
+    c.fillStyle = dark;
+    c.fillText(title, 0, subtitle ? -7 : 1, width - 104);
+    if (subtitle) {
+      c.font = 'bold 11px monospace';
+      c.fillText(subtitle, 0, 10, width - 104);
+    }
+    c.restore();
+  }
+  function status(w, stats, pack, gamepad, slot) {
+    if (!stats.backend && !stats.fps && !gamepad?.connected) return;
+    const parts = [
+      ('HD ' + (stats.backend ?? '')).trim().toUpperCase(),
+      Math.round(stats.fps || 0) + ' FPS',
+      (stats.glbOverrides ?? pack.models ?? 0) + ' GLB',
+    ];
+    if (comic) parts.push('COMIC');
+    if (stats.lightingPreset && stats.lightingPreset !== 'mission')
+      parts.push(stats.lightingPreset.toUpperCase());
+    const text = parts.join(' · ');
+    const pad = gamepad?.connected;
+    const width = Math.ceil(text.length * 8) + 28 + (pad ? 44 : 0);
+    c.save();
+    c.translate(slot ? slot.x + slot.width / 2 : w / 2, 0);
+    if (slot && width > slot.width) c.scale(slot.width / width, 1);
+    const right = width / 2;
+    panel(right - width, 67, width, 32, 16);
+    label(text, right - width / 2 - (pad ? 22 : 0), 84, amber, 13);
+    if (pad) {
+      line(right - 48, 75, right - 48, 91, '#ccb58188');
+      label('PAD', right - 25, 84, green, 12);
+    }
+    c.restore();
+  }
+  function speedLines(w, h, speed, time) {
+    const amount = clamp((speed - 65) / 60);
+    if (!amount) return;
+    c.save();
+    c.translate(w / 2, h / 2);
+    c.globalAlpha = 0.55 * amount;
+    // Radial tapered strokes, confined to the edge even at full speed.
+    for (let i = 0; i < 48; i++) {
+      const x = ((i & 1 ? -1 : 1) * w) / 2;
+      const y = ((i & 2 ? -1 : 1) * h) / 2;
+      const offset = ((i * 5) % 49) / 100;
+      const a = i & 4 ? x * (1 - offset) : x;
+      const b = i & 4 ? y : y * (1 - offset);
+      const length = amount * (0.15 + 0.09 * Math.sin(time * 0.012 + i * 7));
+      c.beginPath();
+      c.moveTo(a, b);
+      c.lineTo(a * (1 - length), b * (1 - length));
+      c.lineTo(a + (i & 4 ? 3 : 0), b + (i & 4 ? 0 : 3));
+      c.closePath();
+      c.fillStyle = i % 3 ? cream : amber;
+      c.fill();
+    }
+    c.restore();
+  }
+  let comic = false;
+  function steel(x, y, w, h) {
+    const finish = c.createLinearGradient(0, y, 0, y + h);
+    for (const [t, color] of [
+      [0, '#b9b792'],
+      [0.06, '#807f5e'],
+      [0.44, '#5c6046'],
+      [0.95, '#363d2e'],
+      [1, '#161912'],
+    ])
+      finish.addColorStop(t, color);
+    c.beginPath();
+    c.roundRect(x, y, w, h, 9);
+    c.fillStyle = comic ? '#787951' : finish;
+    c.fill();
+    c.strokeStyle = '#10140f';
+    c.lineWidth = comic ? 4 : 2;
+    c.stroke();
+    line(x + 9, y + 3, x + w - 9, y + 3, '#fff0a998', comic ? 3 : 1);
+    if (!comic) {
+      for (let i = 6; i < h - 4; i += 3) line(x + 3, y + i, x + w - 3, y + i, '#fffad810');
+    }
+    for (const a of [x + 9, x + w - 9])
+      for (const b of [y + 9, y + h - 9]) {
+        disc(a, b + 1, 5, '#1b1f16');
+        c.beginPath();
+        for (let i = 0; i < 6; i++) c.lineTo(a + 4 * Math.cos((i * pi) / 3), b + 4 * Math.sin((i * pi) / 3));
+        c.fillStyle = '#c3bea3';
+        c.fill();
+        line(a - 2, b + 1, a + 2, b - 1, dark, 1.6);
+      }
+  }
+  function lamp(x, y, color, r = 5) {
+    disc(x, y, r + 2, '#14160f');
+    c.save();
+    if (!comic) {
+      c.shadowColor = color;
+      c.shadowBlur = 7;
+    }
+    disc(x, y, r, color);
+    c.restore();
+    disc(x - 1, y - 1, 1, '#ffffff80');
+  }
+  function counter(x, y, weapon, primary = false, scale = 1) {
+    const enabled = primary ? weapon?.active : weapon?.selected;
+    const hot = weapon?.firing;
+    c.save();
+    c.translate(x, y + (hot ? 2 : 0));
+    if (scale !== 1) c.scale(scale, scale);
+    steel(0, 0, 248, 42);
+    panel(15, 7, 139, 28, 3);
+    lamp(26, 21, hot ? '#fff4a0' : enabled ? '#ff571d' : '#743524');
+    c.fillStyle = hot ? '#fff9b9' : enabled ? '#ff6845' : weapon ? cream : '#a39f81';
+    c.font = 'bold 15px monospace';
+    if (enabled && !comic) {
+      c.shadowBlur = 6;
+      c.shadowColor = '#ff3820';
+    }
+    c.fillText(weapon?.name ?? (primary ? '—' : 'EMPTY'), 92, 22, 112);
+    c.shadowBlur = 0;
+    const digits =
+      weapon?.ammo == null && (weapon || primary)
+        ? '----'
+        : String(Math.min(9999, Math.max(0, Math.floor(weapon?.ammo ?? 0)))).padStart(4, '0');
+    const reel = c.createLinearGradient(0, 7, 0, 35);
+    reel.addColorStop(0, '#050604');
+    reel.addColorStop(0.43, '#393933');
+    reel.addColorStop(1, '#050604');
+    for (let i = 0; i < 4; i++) {
+      const a = 159 + 18 * i;
+      c.fillStyle = comic ? '#171815' : reel;
+      c.fillRect(a, 7, 17, 28);
+      label(digits[i], a + 8.5, 22, weapon ? '#fffdf2' : '#969886', 22);
+      line(a, 21, a + 17, 21, '#00000055');
+    }
+    c.restore();
+  }
+  function damage(t, w, now) {
+    c.save();
+    c.translate(w - 226, 16);
+    steel(0, 0, 210, 193);
+    panel(16, 7, 178, 23, 2);
+    label('MR. DAMAGE', 69, 19, cream, 16);
+    c.font = 'italic bold 13px serif';
+    c.fillStyle = amber;
+    c.fillText('by Rammo', 154, 19);
+    panel(10, 35, 190, 143, 5);
+    const color = (pct) =>
+      pct == null
+        ? '#777c70'
+        : pct <= 0
+          ? '#362b25'
+          : pct < 0.2
+            ? now % 500 < 300
+              ? '#ff3827'
+              : '#83251b'
+            : pct < 0.4
+              ? '#ff7024'
+              : pct < 0.7
+                ? '#ffcb39'
+                : green;
+    const armor = t.armor;
+    // Separate hood, roof, deck and rocker panels around the chassis rails.
+    c.save();
+    c.translate(105, 42);
+    function zone(name, points) {
+      const ink = color(armor?.[name]?.pct);
+      c.beginPath();
+      for (const [x, y] of points) c.lineTo(x, y);
+      c.closePath();
+      c.fillStyle = ink + '48';
+      c.fill();
+      c.strokeStyle = ink;
+      c.lineWidth = comic ? 2.5 : 1.6;
+      c.stroke();
+    }
+    zone('chassis', [
+      [-25, 2],
+      [25, 2],
+      [29, 10],
+      [29, 120],
+      [24, 128],
+      [-24, 128],
+      [-29, 120],
+      [-29, 10],
+    ]);
+    zone('front', [
+      [-23, 6],
+      [23, 6],
+      [24, 30],
+      [18, 37],
+      [-18, 37],
+      [-24, 30],
+    ]);
+    zone('rear', [
+      [-21, 100],
+      [21, 100],
+      [24, 122],
+      [-24, 122],
+    ]);
+    zone('top', [
+      [-15, 54],
+      [15, 54],
+      [16, 83],
+      [-16, 83],
+    ]);
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      zone(side === 1 ? 'right' : 'left', [
+        [25, 35],
+        [25, 97],
+        [18, 87],
+        [18, 50],
+      ]);
+      line(6, 12, 8, 30, cream);
+      line(10, 118, 21, 118, '#ff794a', 3);
+      line(9, 9, 21, 9, cream, 2);
+      line(17, 40, 14, 50, cream);
+      line(15, 87, 20, 97, cream);
+      c.restore();
+    }
+    label('TOP', 0, 69, cream, 11);
+    c.restore();
+    for (const [i, name] of ['FL', 'FR', 'RL', 'RR'].entries()) {
+      const x = i % 2 ? 172 : 38,
+        y = i < 2 ? 64 : 149;
+      const tire = t.wheels?.find((w) => w.name === name);
+      const ink = color(tire?.intact === false ? 0 : tire?.pct);
+      lamp(x, y, ink, 6);
+      label(name, x, y + 16, cream, 12);
+      c.fillStyle = ink;
+      c.fillRect(i % 2 ? 138 : 64, y - 12, 8, 25);
+      for (let j = -9; j <= 10; j += 5) line(i % 2 ? 138 : 64, y + j, i % 2 ? 146 : 72, y + j, dark);
+    }
+    label('WHEEL', 38, 106, cream, 12);
+    label('WHEEL', 172, 106, cream, 12);
+    label(
+      'CHASSIS  ' + (armor?.chassis ? Math.round(100 * armor.chassis.pct) + '%' : '—'),
+      105,
+      186,
+      color(armor?.chassis?.pct),
+      12,
+    );
+    c.restore();
+  }
+  function drum(heading, h) {
+    c.save();
+    c.translate(144, h - 51);
+    steel(-128, -35, 256, 70);
+    panel(-113, -22, 226, 44);
+    c.clip();
+    const g = c.createLinearGradient(-113, 0, 113, 0);
+    for (const [stop, color] of [
+      [0, '#070805'],
+      [0.5, '#464331'],
+      [1, '#070805'],
+    ])
+      g.addColorStop(stop, color);
+    c.fillStyle = g;
+    c.fillRect(-113, -22, 226, 44);
+    const center = Math.round(heading / 15);
+    for (let i = center - 8; i <= center + 8; i++) {
+      const angle = ((i * 15 - heading) * pi) / 250,
+        x = Math.sin(angle) * 115;
+      if (Math.abs(angle) > pi / 2) continue;
+      line(x, 11, x, 19, cream, 1.5);
+      if (!(i % 3)) label(compass[(((i / 3) % 8) + 8) % 8], x, -3, cream, 18);
+    }
+    line(0, -22, 0, -11, '#ff7228', 3);
+    line(0, 6, 0, 22, '#ff7228', 3);
+    c.restore();
+  }
+  function radar(t, time) {
+    steel(16, 16, 216, 174);
+    for (const y of [83, 147]) {
+      disc(207, y, 17, dark);
+      disc(207, y, 13, '#8d896d');
+      disc(207, y, 11, '#32362c');
+      line(207, y, 213, y - 10, cream, 3);
+    }
+    lamp(207, 40, green);
+    label('GAIN', 207, 109, cream, 11);
+    label('RNG', 207, 172, cream, 11);
+    c.save();
+    c.translate(103, 103);
+    disc(0, 0, 79, '#262a1c');
+    arc(0, 0, 76, 0, tau, '#807e54', 4);
+    disc(0, 0, 70, '#0e271a');
+    for (let r = 22; r <= 66; r += 22) arc(0, 0, r, 0, tau, '#488353');
+    for (let i = 0; i < 36; i++) {
+      c.rotate(tau / 36);
+      line(0, -69, 0, i % 3 ? -66 : -62, '#86b878');
+    }
+    line(-66, 0, 66, 0, '#407b48');
+    line(0, -66, 0, 66, '#407b48');
+    const angle = time * 0.0018;
+    const sweep = c.createConicGradient(angle, 0, 0);
+    sweep.addColorStop(0, '#80ff8400');
+    sweep.addColorStop(0.78, '#80ff8400');
+    sweep.addColorStop(1, '#80ff8466');
+    disc(0, 0, 66, sweep);
+    line(0, 0, 66 * Math.cos(angle), 66 * Math.sin(angle), green);
+    const a = ((t.headingDeg || 0) * pi) / 180,
+      cs = Math.cos(a),
+      sn = Math.sin(a);
+    c.shadowBlur = comic ? 0 : 7;
+    c.shadowColor = green;
+    for (const contact of t.radarBlips ?? t.radarContacts ?? []) {
+      const scale = t.radarBlips ? 0.103 : 0.32;
+      const x = (contact.dx * cs - contact.dz * sn) * scale,
+        y = -(contact.dz * cs + contact.dx * sn) * scale;
+      if (x * x + y * y > 3900) continue;
+      const ink =
+        contact.kind === 'enemy'
+          ? '#ff6047'
+          : contact.kind === 'ally'
+            ? '#66e6ff'
+            : contact.kind === 'neutral'
+              ? cream
+              : contact.kind === 'projectile'
+                ? amber
+                : green;
+      c.shadowColor = ink;
+      disc(x, y, 3.5, ink);
+      if (contact.locked) {
+        c.strokeStyle = amber;
+        c.lineWidth = 2;
+        c.strokeRect(x - 7, y - 7, 14, 14);
+      }
+    }
+    line(-5, 5, 0, -5, cream, 2);
+    line(0, -5, 5, 5, cream, 2);
+    c.shadowColor = green;
+    label('N', 57 * sn, -57 * cs, green, 11);
+    c.restore();
+  }
+  // These are independent totals over the four sides, not a prediction of
+  // time to destruction. A breach or component hit can wreck a car early.
+  function protectionBars(target, x, y, width, compact) {
+    const left = x + (compact ? 21 : 60), span = width - (compact ? 21 : 100);
+    function row(name, pct, ink, top) {
+      label(compact ? name[0] : name, x + (compact ? 9 : 29), top+3, ink, 12);
+      c.fillStyle = '#563828';
+      c.fillRect(left, top, span, 6);
+      const valid = Number.isFinite(pct);
+      if (valid) {
+        c.fillStyle = ink;
+        c.fillRect(left, top, span * clamp(pct), 6);
+        for (let i = 1; i < 10; i++)
+          line(left + i*span/10, top, left + i*span/10, top+6, '#1c130caa');
+      }
+      if (!compact) label(valid ? Math.round(clamp(pct)*100)+'%' : '—', x+width-18, top+3, cream, 13);
+    }
+    row('ARMOR', target.armorPct, '#62e6ff', y);
+    row('CHASSIS', target.chassisPct, '#ff794e', y+(compact ? 12 : 16));
+  }
+
+  function lockCard(target) {
+    if (!Number.isFinite(target?.distanceM)) return;
+    const text = (target.name || 'TARGET').toUpperCase() + '  ' + Math.round(target.distanceM) + ' M';
+    const color = target.kind === 'ally' ? green : amber;
+    panel(16, 196, 216, 62);
+    label('LOCK  ' + text, 124, 209, color, 14);
+    protectionBars(target, 24, 223, 200, false);
+  }
+
+  function lockWorld(target, camera, w, h) {
+    if (!Number.isFinite(target?.distanceM) || !target.worldPos || !camera) return;
+    const text = (target.name || 'TARGET').toUpperCase() + '  ' + Math.round(target.distanceM) + ' M';
+    const pct = target.armorPct;
+    const color = target.kind === 'ally' ? green : amber;
+
+    // Match cameraBlock and project() in the world shader, in HUD units.
+    const d = target.worldPos.map((v, i) => v - camera.eye[i]);
+    d[1] += 1.1;
+    const dot = axis => d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+    const depth = dot(camera.forward);
+    const scale = h / (1.5 * (camera.fovTanHalf || 1) * Math.max(0.06, depth));
+    const dx = dot(camera.right), dy = -dot(camera.up);
+    const x = w / 2 + dx * scale, y = h / 2 + dy * scale;
+    c.save();
+    c.shadowColor = '#180c04';
+    c.shadowBlur = 3;
+    if (depth <= 0.06 || x < 20 || x > w - 20 || y < 20 || y > h - 20) {
+      const vx = dx, vy = depth <= 0 ? Math.max(Math.abs(dy), -depth * 0.45) : dy;
+      // Stay above the tachometer when the enemy is directly behind us.
+      const inset = vy > 0 ? 207 : 130;
+      const k = 1 / Math.max(0.001, Math.abs(vx) / (w / 2 - 35), Math.abs(vy) / (h / 2 - inset));
+      c.translate(w / 2 + vx * k, h / 2 + vy * k);
+      c.rotate(Math.atan2(vy, vx));
+      for (const side of [-1, 1]) {
+        line(-10, side * 12, 6, 0, dark, 8);
+        line(-10, side * 12, 6, 0, color, 4);
+      }
+    } else {
+      const rx = Math.max(28, Math.min(h * 0.34, scale * (target.radius ?? 2.6)));
+      const ry = rx * 0.62;
+      const len = Math.min(22, rx * 0.4);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) {
+        const u = x + a * rx, v = y + b * ry;
+        for (const width of [5, 2.5]) {
+          const ink = width === 5 ? '#1b0f08d0' : pct < 0.3 ? '#ff5534' : color;
+          line(u, v, u - a * len, v, ink, width);
+          line(u, v, u, v - b * len, ink, width);
+        }
+      }
+      let cx = Math.max(80, Math.min(w - 80, x));
+      let top = y - ry > 60 ? y - ry - 56 : y + ry + 8;
+      // Keep the floating target pill out of top-left radar and top-right MR. DAMAGE.
+      if (top < 218 && cx + 74 > w - 234) {
+        if (y + ry + 58 < h - 160) top = Math.max(218, y + ry + 8);
+        else cx = Math.min(cx, w - 314);
+      } else if (top < 266 && cx - 74 < 240) {
+        if (y + ry + 58 < h - 96) top = Math.max(266, y + ry + 8);
+        else cx = Math.max(cx, 316);
+      }
+      top = Math.max(12, Math.min(h - 60, top));
+      panel(cx - 74, top, 148, 48, 3);
+      label(text, cx, top + 11, color, 14);
+      protectionBars(target, cx - 68, top + 22, 136, true);
+    }
+    c.restore();
+  }
+
+  let mission, generation, hit, destroyedUntil = 0;
+  function combatFeedback(scene, events, w, h, now) {
+    if (mission !== scene.missionPath || generation !== scene.missionGen) {
+      mission = scene.missionPath;
+      generation = scene.missionGen;
+      hit = null;
+      destroyedUntil = 0;
+    }
+    if (events.hit) hit = { delta: events.hit.delta, until: now + 400 };
+    if (events.destroyed) destroyedUntil = now + 1450;
+    if (hit?.until > now) {
+      c.save();
+      c.translate(w / 2, h / 2);
+      c.globalAlpha = clamp((hit.until - now) / 170);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) {
+        line(a * 6, b * 6, a * 16, b * 16, dark, 5);
+        line(a * 6, b * 6, a * 16, b * 16, '#fff5ce', 2.5);
+      }
+      panel(36, -54, 86, 23, 3);
+      label('−' + (hit.delta * 100).toFixed(1) + '%', 79, -42, amber, 16);
+      c.restore();
+    }
+    if (destroyedUntil > now) {
+      panel(w / 2 - 132, h * 0.23, 264, 37);
+      label('TARGET DESTROYED', w / 2, h * 0.23 + 19, amber, 21);
+    }
+  }
+
+  function instruments(t, w, h, cockpit = false) {
+    c.save();
+    c.translate(w / 2, h - (cockpit ? 48 : 62));
+    c.scale(cockpit ? 0.68 : 0.8, cockpit ? 0.68 : 0.8);
+    const speed = Math.max(0, t.speedMph || 0);
+    steel(-146, -145, 292, 205);
+    panel(-133, -134, 266, 166, 18);
+    const start = pi * 1.04,
+      end = pi * 1.96;
+    arc(0, 0, 113, start, end, '#121610', 33);
+    arc(0, 0, 124, start, end, '#b69b68', 2);
+    arc(0, 0, 117, start, end, '#785734', 4);
+    if (speed > 85) {
+      c.save();
+      c.globalAlpha = clamp((speed - 85) / 40);
+      const heat = c.createRadialGradient(0, 0, 99, 0, 0, 133);
+      heat.addColorStop(0, '#ffb54d00');
+      heat.addColorStop(0.5, '#ff973ddd');
+      heat.addColorStop(0.7, '#ff3829bb');
+      heat.addColorStop(1, '#ff382900');
+      arc(0, 0, 116, start + (end - start) * 0.77, end, heat, 34);
+      c.restore();
+    }
+    const rpm = t.rpm ?? 0;
+    arc(0, 0, 117, start, start + (end - start) * Math.min(1, rpm / 8400), rpm > 5500 ? '#ff6440' : amber, 4);
+    if (t.rpm != null) {
+      const tach = start + (end - start) * clamp(rpm / 8400);
+      line(111 * Math.cos(tach), 111 * Math.sin(tach), 126 * Math.cos(tach), 126 * Math.sin(tach), cream, 4);
+    }
+    for (let i = 0; i <= 30; i++) {
+      const a = start + ((end - start) * i) / 30,
+        x = Math.cos(a),
+        y = Math.sin(a),
+        r = i % 5 ? 103 : 96;
+      line(111 * x, 111 * y, r * x, r * y, i >= 25 ? '#ff7444' : amber, i % 5 ? 1.5 : 3);
+      if (i % 5 === 0) label(i * 5, x * 84, y * 84, cream, 13);
+    }
+    const a = start + (end - start) * Math.min(1, speed / 150);
+    line(0, 0, 73 * Math.cos(a), 73 * Math.sin(a), '#ff6536', 3);
+    disc(0, -12, 28, dark);
+    label(Math.round(speed), 0, -17, amber, 30);
+    label('MPH', 0, 3);
+    label(t.rpm == null ? '— RPM' : Math.round(rpm) + ' RPM', 0, 21, cream, 13);
+    for (const [i, g] of [...'PRND21'].entries()) {
+      const selected = t.gear === g || (g === 'D' && ['3', '4'].includes(t.gear));
+      const x = (i - 2.5) * 33;
+      c.fillStyle = selected ? amber : dark;
+      c.fillRect(x - 14, 35, 28, 21);
+      label(g, x, 46, selected ? dark : cream, 18);
+    }
+    c.restore();
+  }
+  return {
+    render({
+      width: w,
+      height: h,
+      mode,
+      splitRatio = 0.5,
+      classicCanvas,
+      mapWorld,
+      scene,
+      hdStats = {},
+      mirrorSource = hdStats.mirrorSource,
+      packStats = {},
+      hudStyle = 'hd',
+      toast,
+      gamepad,
+    }) {
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      c.clearRect(0, 0, w, h);
+      c.save();
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      const s = Math.min(w / 1280, h / 720),
+        x = Math.round(w * Math.max(0, Math.min(1, splitRatio)));
+      if (mapWorld && atlas) {
+        const left = mode === 'split' ? x : 0;
+        if (left && classicCanvas) {
+          c.fillStyle = '#110f0b';
+          c.fillRect(0, 0, left, h);
+          const width = Math.min(left, h * 4 / 3);
+          c.drawImage(classicCanvas, (left - width) / 2, (h - width * .75) / 2, width, width * .75);
+        }
+        c.translate(left, 0);
+        atlas.draw(c, w - left, h, mapWorld, scene, hdStats.renderStyle === 'comic');
+        c.restore();
+        return;
+      }
+      if (mode === 'split' && classicCanvas) {
+        c.save();
+        c.beginPath();
+        c.rect(0, 0, x, h);
+        c.clip();
+        c.fillStyle = '#08080a';
+        c.fillRect(0, 0, x, h);
+        c.imageSmoothingEnabled = false;
+        const aspect = (classicCanvas.width || 640) / Math.max(1, classicCanvas.height || 480);
+        const cw = Math.round(h * aspect);
+        const cx = Math.round((w - cw) * 0.5);
+        c.drawImage(classicCanvas, cx, 0, cw, h);
+        c.restore();
+        if (hudStyle !== 'off') {
+          line(x, 0, x, h, amber, 3 * s);
+          c.save();
+          c.translate(Math.max(140 * s, Math.min(w - 140 * s, x)), x > w / 2 || scene?.camera?.mode === 0 ? 132 * s : 32 * s);
+          c.scale(s, s);
+          panel(-136, -16, 272, 32);
+          label('CLASSIC 1997 ◀  │  ▶ HD REMASTER', 0, 1, amber, 13);
+          c.restore();
+        }
+      }
+      // Keep physical instruments in the HD portion even when the
+      // supplemental HUD is disabled or replaced by Classic corner cards.
+      if (scene?.camera?.mode === 0 && (mode === 'split' || hudStyle !== 'hd') &&
+          scene.entities?.some(e => e.isPlayerPart && e.isCockpit)) {
+        c.save();
+        if (mode === 'split') {
+          c.beginPath();
+          c.rect(x + 2 * s, 0, w - x, h);
+          c.clip();
+        }
+        drawCockpitOverlay({
+          ctx: c, width: w, height: h, scene, mirrorSource, style: hdStats.style,
+          camera: hdStats.lastCamera ?? scene.camera,
+        });
+        c.restore();
+      }
+      if (hudStyle === 'classic' && classicCanvas) {
+        for (const left of mode === 'split' ? [484] : [0, 484])
+          c.drawImage(
+            classicCanvas,
+            left,
+            360,
+            156,
+            120,
+            left ? w - 234 * s : 0,
+            h - 180 * s,
+            234 * s,
+            180 * s,
+          );
+      } else if (hudStyle !== 'off') {
+        c.scale(s, s);
+        const t = scene?.telemetry ?? {},
+          now = performance.now(),
+          W = w / s,
+          H = h / s;
+        comic = (hdStats.renderStyle ?? hdStats.style) === 'comic';
+        const cockpit = mode !== 'split' && hudStyle === 'hd' && scene?.camera?.mode === 0;
+        const layout = cockpit && cockpitLayout(W, H, scene);
+        if (layout) {
+          // World-space target labels and speed streaks can cross any
+          // screen coordinate. Reserve the entire bezel and dice as well.
+          const r = layout.mirror;
+          c.save();
+          c.beginPath();
+          c.rect(0, 0, W, H);
+          c.rect(r.x, 0, r.width + 46, r.y + r.height + 3);
+          c.clip('evenodd');
+        }
+        if (mode !== 'split' && hudStyle === 'hd') {
+          if (comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
+          lockWorld(t.target, hdStats.lastCamera ?? scene?.camera, W, H);
+          radar(t, now);
+          lockCard(t.target);
+          damage(t, W, now);
+          const center = layout ? layout.badges.x + layout.badges.width / 2 : W / 2;
+          counter(center - 124, 16, t.primaryWeapon, true);
+          const auxList = t.weapons ?? [];
+          const auxCount = Math.min(6, Math.max(3, ...auxList.map((w, i) => w.slot ?? i + 1)));
+          const auxScale = auxCount > 3 ? 0.88 : 1;
+          const auxStep = auxCount > 3 ? 40 : 46;
+          const auxX = W - 16 - 248 * auxScale;
+          const auxTop = H - 12 - auxCount * auxStep;
+          for (let i = 0; i < auxCount; i++) {
+            const weapon = auxList.find((item, j) => (item.slot ?? j + 1) === i + 1);
+            counter(auxX, auxTop + i * auxStep, weapon, false, auxScale);
+          }
+          for (const item of scene?.equipment?.specials ?? []) {
+            const y = auxTop - 25 * (3 - item.slot);
+            panel(W - 226, y, 210, 22, 4);
+            label(String(6 + item.slot), W - 211, y + 11, amber, 14);
+            label(item.name, W - 132, y + 11, item.broken ? '#ff6845' : item.active ? amber : cream, 14);
+            label(item.broken ? '—' : String(item.ammo), W - 36, y + 11, cream, 15);
+          }
+          drum(t.headingDeg || 0, H);
+          status(W, hdStats, packStats, gamepad, layout?.badges);
+          banner(toast, W, layout?.toast);
+        }
+        if (layout) {
+          c.restore();
+          drawCockpitOverlay({
+            ctx: c, width: W, height: H, scene, mirrorSource, style: hdStats.style, layout,
+            camera: hdStats.lastCamera ?? scene.camera,
+          });
+        }
+        instruments(t, W, H, scene?.camera?.mode === 0);
+        // An authored cockpit sight replaces the resting reticle. Keep
+        // the outward kick visible around that sight during a burst.
+        if (
+          scene?.camera?.mode === 0 &&
+          (t.firing || !scene.entities?.some((e) => e.isPlayerPart && /51rtc6/.test(e.asset)))
+        ) {
+          c.save();
+          c.translate(W / 2, H / 2);
+          const kick = t.firing ? 6 + 2 * Math.sin(now * 0.04) : 0;
+          if (kick) {
+            c.shadowColor = amber;
+            c.shadowBlur = 10 * s;
+            arc(0, 0, 12 + kick, 0, tau, '#ffad4655', 2);
+          }
+          for (let i = 0; i < 4; i++) {
+            c.rotate(pi / 2);
+            line(8 + kick, 0, 19 + kick, 0, kick ? amber : '#ffedbfce', kick ? 2.5 : 1.6);
+          }
+          disc(0, 0, 1.6 + kick / 6, amber);
+          c.restore();
+        }
+        if (mode !== 'split' && hudStyle === 'hd' && scene)
+          combatFeedback(scene, hdStats.combat ?? {}, W, H, now);
+      }
+      c.restore();
+    },
+  };
+}

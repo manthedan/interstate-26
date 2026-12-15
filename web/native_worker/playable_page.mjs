@@ -1,0 +1,846 @@
+// I76_PLAYABLE Main Page: supports BOTH zero-server drag-and-drop browser
+// recompiler mode (window.playableDrop present) and legacy local server mode.
+import { createPlayableDisplay } from './playable_display.mjs';
+import { createAudioRing, createAudioOutput } from './playable_audio.mjs';
+import { createOverlayStore } from './playable_idb.mjs';
+import { createMusicPlayer } from './playable_music.mjs';
+import { canHideSoftwareFrame, createHdController } from './playable_hd_bridge.mjs';
+import { createGamepadBridge } from './playable_gamepad.mjs';
+import { createAutoReverse, createControlsController } from './playable_controls.mjs';
+
+async function importNet(name) {
+  try {
+    return await import(`./net/${name}`);
+  } catch {
+    return await import(`../net/${name}`);
+  }
+}
+
+if (!crossOriginIsolated) {
+  throw new Error('COOP/COEP crossOriginIsolated required (Cross-Origin-Opener-Policy + Cross-Origin-Embedder-Policy)');
+}
+
+const dropShell = window.playableDrop || null;
+let selectedPkg = null;
+let profile = 'nitro';
+let trackUrls = null;
+let revokeMusicUrls = null;
+
+let pageMeta = { game: 'nitro' };
+if (dropShell) {
+  selectedPkg = await dropShell.selection;
+  profile = selectedPkg.game || 'nitro';
+  if (selectedPkg.musicUrls) {
+    trackUrls = selectedPkg.musicUrls instanceof Map
+      ? selectedPkg.musicUrls
+      : new Map(Object.entries(selectedPkg.musicUrls).map(([k, v]) => [Number(k), v]));
+  } else {
+    const { createMusicTrackUrlMap } = await import('./playable_intake.mjs');
+    const mapped = createMusicTrackUrlMap(selectedPkg.musicFiles);
+    trackUrls = mapped.urls;
+    revokeMusicUrls = mapped.revokeAll;
+    window.addEventListener('beforeunload', () => revokeMusicUrls?.());
+  }
+} else {
+  try {
+    const res = await fetch('./meta.json');
+    if (res.ok) pageMeta = await res.json();
+  } catch {}
+  profile = pageMeta.game || 'nitro';
+}
+
+document.title = profile === 'base' ? "Interstate '76" : "Interstate '76 — Nitro Pack";
+
+const stageEl = document.querySelector('#stage');
+const canvas = document.querySelector('#screen');
+const hdCanvas = document.querySelector('#hd-screen');
+const hdHudCanvas = document.querySelector('#hd-hud');
+const hdMovieEl = document.querySelector('#hd-movie');
+const statusEl = document.querySelector('#status');
+const perfEl = document.querySelector('#perf');
+const audioEl = document.querySelector('#audio-stats');
+const logEl = document.querySelector('#log');
+const btnViewMode = document.querySelector('#btn-view-mode');
+const btnRenderStyle = document.querySelector('#btn-hd-style');
+const btnLighting = document.querySelector('#btn-hd-lighting');
+const btnBuiltinPack = document.querySelector('#btn-hd-builtin');
+const btnHudStyle = document.querySelector('#btn-hud-style');
+const btnHdPack = document.querySelector('#btn-hd-pack');
+const inputHdPack = document.querySelector('#input-hd-pack');
+const btnAudio = document.querySelector('#btn-audio');
+const volInput = document.querySelector('#vol');
+const btnMenuEsc = document.querySelector('#btn-menu-esc');
+const btnPause = document.querySelector('#btn-pause');
+const btnFull = document.querySelector('#btn-fullscreen');
+const btnReset = document.querySelector('#btn-reset-saves');
+const hudKeysEl = document.querySelector('#hud-keys');
+
+const display = createPlayableDisplay(canvas);
+const inputSab = new SharedArrayBuffer(4096);
+const ctrl = new Int32Array(inputSab);
+const evBuf = new Int32Array(inputSab, 64);
+const audioSab = createAudioRing(16384);
+const audioOut = createAudioOutput(audioSab, new URL('./playable_audio_worklet.mjs', import.meta.url).href);
+const overlayStore = createOverlayStore({ profile });
+const [netMod, netUiMod] = await Promise.all([
+  importNet('playable_net.mjs').catch(() => null),
+  importNet('playable_net_ui.mjs').catch(() => null),
+]);
+const netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
+let idbQueue = Promise.resolve();
+let resettingSaves = false;
+let deadline = 0, lastRate = 0, pacingTimer = 0;
+const simFrameTimes = [];
+function recordSimFrame(nowWall) {
+  simFrameTimes.push(nowWall);
+  if (simFrameTimes.length > 60) simFrameTimes.shift();
+}
+function getSimFps() {
+  if (simFrameTimes.length < 2) return 0;
+  const span = simFrameTimes[simFrameTimes.length - 1] - simFrameTimes[0];
+  return span > 0 ? ((simFrameTimes.length - 1) * 1000) / span : 0;
+}
+const flushChannel = new MessageChannel();
+flushChannel.port1.onmessage = () => flushToWorker();
+
+const queue = [];
+const MAX_EVENTS = 240;
+let paused = false;
+let audioUnlocked = false;
+let audioMuted = true;
+let musicWasPlaying = false;
+let simBaseMs = performance.now();
+let simPausedMs = 0;
+let pauseStartMs = 0;
+let waitingWorker = false;
+let curWidth = 640;
+let curHeight = 480;
+let mouseButtons = 0;
+let ended = false;
+
+const musicPlayer = createMusicPlayer({
+  baseUrl: '/assets/music',
+  trackUrls,
+  onEnded: () => enqueue(6, 0, 0, 0),
+});
+musicPlayer.setMuted(true);
+musicPlayer.setMasterVolume(Number(volInput.value) / 100);
+
+const urlParams = new URLSearchParams(location.search);
+const fastSim = urlParams.get('fastsim') !== '0';
+const requestedRate = urlParams.get('simfps');
+const simRate = requestedRate === '0' ? 0 : requestedRate === '60' ? 60 : 30;
+const initialHdMode = urlParams.get('mode') || (urlParams.get('hd') === '1' ? 'hd' : 'classic');
+const initialRenderStyle = urlParams.get('style') || 'cinema';
+const initialLighting = urlParams.get('light') || 'mission';
+let initialFleetMode = urlParams.get('fleet') || urlParams.get('models');
+if (initialFleetMode === 'builtin') initialFleetMode = 'sculpted';
+try { initialFleetMode ||= localStorage.getItem('i76-fleet'); } catch {}
+
+window.playableState = {
+  profile, mode: dropShell ? 'local-recomp' : 'server',
+  simStepMs: 0, simFps: 0, fastSimActive: false, ready: false, frames: 0, lastFrameSeq: 0, recomp: null, hd: null,
+  audio: null, media: null, music: musicPlayer.getState(), net: null, anet: null, error: null, done: null,
+};
+
+function appendLog(msg) {
+  logEl.style.display = 'block';
+  logEl.textContent += msg + '\n';
+  if (logEl.textContent.length > 32000) logEl.textContent = logEl.textContent.slice(-24000);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+const hdController = createHdController({
+  stageEl,
+  classicCanvas: canvas,
+  hdCanvas,
+  hdHudCanvas,
+  hdMovieEl,
+  btnViewMode,
+  btnRenderStyle,
+  btnLighting,
+  btnBuiltinPack,
+  btnHudStyle,
+  btnHdPack,
+  inputHdPack,
+  initialMode: initialHdMode,
+  initialRenderStyle,
+  initialLighting,
+  initialFleetMode,
+  btnLabs: document.querySelector('#btn-hd-labs'),
+  btnCamera: document.querySelector('#btn-hd-camera'),
+  styleSelect: document.querySelector('#hd-style-select'),
+  onLog: appendLog,
+  onStateChange: (s) => { window.playableState.hd = s; },
+});
+window.playableHd = hdController;
+window.playableState.hd = hdController.getState();
+
+const toolbarElForControls = document.querySelector('#toolbar');
+const activeKeys = new Map();
+let lastEscapeMs = 0;
+let escapeStage = 0; // -1=redraw underlay, 0=idle, 1=send down, 2=send up
+const keyDownFrame = new Map();
+const mouseDownYield = new Map();
+let workerYields = 0;
+
+const autoReverse = createAutoReverse((code, down) => {
+  const [vk, scan, extended] = KEY_MAP[code];
+  enqueue(1, vk, scan | (extended << 16), Number(down));
+});
+
+function driving() {
+  return Boolean(window.playableState.hd?.active3d && !hdController.isPausePeek());
+}
+
+function autoReverseEnabled() {
+  return window.playableState.controls?.autoReverse && driving()
+    && !escapeStage && !paused && !controls?.isOpen?.() && !netUi?.isOpen?.();
+}
+
+function releaseAllInputs() {
+  autoReverse.reset();
+  activeKeys.clear();
+  keyDownFrame.clear();
+  mouseDownYield.clear();
+  mouseButtons = 0;
+  escapeStage = 0;
+  enqueue(5, 0, 0, 0);
+}
+
+let netBridge = null;
+let netUi = null;
+if (netMod?.createNetBridge) {
+  const iceMode = urlParams.get('ice');
+  const signalParam = urlParams.get('signal') || '/signal';
+  const initialRoomCode = (urlParams.get('room') || '').trim().toUpperCase();
+  netBridge = netMod.createNetBridge({
+    ...(iceMode === 'local' ? { iceServers: [] } : {}),
+    signalUrl: signalParam,
+    onLinkChange(connected, localPeerId, isHost) {
+      netMod.pushNetRxEvent(netRxSab, 1, connected, localPeerId, isHost);
+    },
+    onPeerEvent(peerId, joined) {
+      netMod.pushNetRxEvent(netRxSab, 2, peerId, joined, 0);
+      if (joined) hdController.showToast('PLAYER CONNECTED', `PEER #${peerId} JOINED P2P MESH`);
+      else hdController.showToast('PLAYER DISCONNECTED', `PEER #${peerId} LEFT ROOM`);
+    },
+    onMessage(fromPeerId, msgType, payload) {
+      netMod.pushNetRxEvent(netRxSab, 3, fromPeerId, msgType, payload.byteLength, payload);
+    },
+    onStatus(st) {
+      window.playableState.net = st;
+      hdController.setMultiplayer(st.connected && st.peerCount > 0, st.rttMs || 0);
+    },
+  });
+  window.playableNet = netBridge;
+  window.playableState.net = netBridge.getState();
+  const toolbarEl = document.querySelector('#toolbar');
+  if (netUiMod?.createNetUi && toolbarEl) {
+    netUi = netUiMod.createNetUi({
+      netBridge,
+      toolbarEl,
+      containerEl: document.body,
+      initialRoomCode: initialRoomCode || undefined,
+      onOpen: () => releaseAllInputs(),
+      onLog: appendLog,
+    });
+    window.playableNetUi = netUi;
+  }
+}
+
+// Keep feedback visible over the modal, including in Classic view without an HD HUD.
+const driveToast = document.querySelector('#drive-toast');
+let driveToastTimer;
+function showDriveToast(enabled) {
+  const title = enabled ? 'AUTO-REVERSE: ON' : 'MANUAL SHIFT: ON';
+  if (!driveToast) return hdController.showToast(title);
+  driveToast.textContent = title;
+  driveToast.hidden = false;
+  clearTimeout(driveToastTimer);
+  driveToastTimer = setTimeout(() => { driveToast.hidden = true; }, 1900);
+}
+
+const controls = createControlsController({
+  toolbarEl: toolbarElForControls,
+  containerEl: document.body,
+  hudKeysEl,
+  onOpen: () => releaseAllInputs(),
+  onClose: () => canvas.focus(),
+  onChange: (st) => {
+    if (st.autoReverse !== window.playableState.controls.autoReverse) {
+      releaseAllInputs();
+      showDriveToast(st.autoReverse);
+    }
+    window.playableState.controls = st;
+  },
+});
+window.playableControls = controls;
+window.playableState.controls = controls.getState();
+
+function triggerEscape() {
+  if (!window.playableState.ready || paused || ended) return;
+  const now = performance.now();
+  if (escapeStage !== 0 || now - lastEscapeMs < 300) return;
+  lastEscapeMs = now;
+  releaseAllInputs();
+  hdController.onKeyDown('Escape');
+  // The first GDI present can reuse the last software back buffer.
+  escapeStage = window.playableState.fastSimActive ? -1 : 1;
+}
+if (btnMenuEsc) {
+  btnMenuEsc.onclick = () => {
+    canvas.focus();
+    triggerEscape();
+  };
+}
+
+function enqueue(kind, a, b, c) {
+  if (queue.length < MAX_EVENTS) queue.push([kind, a | 0, b | 0, c | 0]);
+}
+
+function flushToWorker() {
+  if (!waitingWorker || paused || ended) return;
+  waitingWorker = false;
+  const nowMs = Math.max(1, Math.floor(performance.now() - simBaseMs - simPausedMs));
+  if (escapeStage === 1) {
+    const esc = KEY_MAP.Escape;
+    enqueue(1, esc[0], esc[1] | (esc[2] << 16), 1);
+    escapeStage = 2;
+  } else if (escapeStage === 2) {
+    const esc = KEY_MAP.Escape;
+    enqueue(1, esc[0], esc[1] | (esc[2] << 16), 0);
+    escapeStage = 0;
+  }
+  // Guarantee quick keyboard taps and mouse clicks stay held across at least one
+  // guest poll cycle (and one rendered frame in 3D), so modal GetAsyncKeyState
+  // dialogs (Garage, Save/Load Bookmark) and DirectInput never swallow a click or tap.
+  const is3dDriving = driving();
+  const curFrame = window.playableState.frames || 0;
+  const wallNow = performance.now();
+  autoReverse.update(autoReverseEnabled(), hdController.getLatestScene()?.telemetry, wallNow);
+  const send = [];
+  const defer = [];
+  const deferredKeys = new Set();
+  const sentKeyDown = new Set();
+  const deferredMouseButtons = new Set();
+  const sentMouseDown = new Set();
+  for (let i = 0; i < queue.length; i++) {
+    const ev = queue[i];
+    const [k, a, b, c] = ev;
+    if (k === 1) {
+      if (deferredKeys.has(a)) {
+        defer.push(ev);
+        continue;
+      }
+      if (c === 0) {
+        const down = keyDownFrame.get(a);
+        if (sentKeyDown.has(a) || (down && (workerYields <= down.yield || (is3dDriving && curFrame <= down.frame && wallNow - down.t < 120)))) {
+          // Shell editors consume key messages in order. If a release must
+          // wait for a poll, later typing (including Enter) must wait too.
+          if (!is3dDriving) {
+            defer.push(...queue.slice(i));
+            break;
+          }
+          deferredKeys.add(a);
+          defer.push(ev);
+          continue;
+        }
+        keyDownFrame.delete(a);
+      } else if (c === 1) {
+        keyDownFrame.set(a, { frame: curFrame, yield: workerYields, t: wallNow });
+        sentKeyDown.add(a);
+      }
+    } else if (k === 4) {
+      if (deferredMouseButtons.has(a)) {
+        defer.push(ev);
+        continue;
+      }
+      if (b === 0) {
+        const down = mouseDownYield.get(a);
+        if (sentMouseDown.has(a) || (down && workerYields <= down.yield + 1 && wallNow - down.t < 120)) {
+          deferredMouseButtons.add(a);
+          defer.push(ev);
+          continue;
+        }
+        mouseDownYield.delete(a);
+      } else if (b === 1) {
+        mouseDownYield.set(a, { yield: workerYields, t: wallNow });
+        sentMouseDown.add(a);
+      }
+    } else if (k === 3 && (sentMouseDown.size || deferredMouseButtons.size)) {
+      let mask = c;
+      if (sentMouseDown.has(0) || deferredMouseButtons.has(0)) mask |= 1;
+      if (sentMouseDown.has(2) || deferredMouseButtons.has(2)) mask |= 2;
+      if (sentMouseDown.has(1) || deferredMouseButtons.has(1)) mask |= 4;
+      if (send.length < MAX_EVENTS) send.push([k, a, b, mask]);
+      else defer.push(ev);
+      continue;
+    } else if (k === 5) {
+      keyDownFrame.clear();
+      mouseDownYield.clear();
+      deferredKeys.clear();
+      deferredMouseButtons.clear();
+      defer.length = 0;
+    }
+    if (send.length < MAX_EVENTS) send.push(ev);
+    else defer.push(ev);
+  }
+  const n = send.length;
+  for (let i = 0; i < n; i++) {
+    const [k, a, b, c] = send[i];
+    evBuf[i * 4] = k;
+    evBuf[i * 4 + 1] = a;
+    evBuf[i * 4 + 2] = b;
+    evBuf[i * 4 + 3] = c;
+  }
+  queue.length = 0;
+  for (let i = 0; i < defer.length; i++) queue.push(defer[i]);
+  const hd = hdController.getState();
+  Atomics.store(ctrl, 3, +(fastSim && !escapeStage && canHideSoftwareFrame(hd)));
+  Atomics.store(ctrl, 1, nowMs);
+  Atomics.store(ctrl, 2, n);
+  Atomics.store(ctrl, 0, 2);
+  Atomics.notify(ctrl, 0, 1);
+}
+
+// Complete US keyboard code -> [Win32 VK, AT Set-1 scancode, extended]
+const KEY_MAP = {
+  Escape: [0x1b, 0x01, 0], Enter: [0x0d, 0x1c, 0], Tab: [0x09, 0x0f, 0],
+  Backspace: [0x08, 0x0e, 0], Space: [0x20, 0x39, 0],
+  ShiftLeft: [0x10, 0x2a, 0], ShiftRight: [0x10, 0x36, 0],
+  ControlLeft: [0x11, 0x1d, 0], ControlRight: [0x11, 0x1d, 1],
+  AltLeft: [0x12, 0x38, 0], AltRight: [0x12, 0x38, 1],
+  ArrowUp: [0x26, 0x48, 1], ArrowDown: [0x28, 0x50, 1],
+  ArrowLeft: [0x25, 0x4b, 1], ArrowRight: [0x27, 0x4d, 1],
+  Insert: [0x2d, 0x52, 1], Delete: [0x2e, 0x53, 1],
+  Home: [0x24, 0x47, 1], End: [0x23, 0x4f, 1],
+  PageUp: [0x21, 0x49, 1], PageDown: [0x22, 0x51, 1],
+  Numpad0: [0x60, 0x52, 0], Numpad1: [0x61, 0x4f, 0], Numpad2: [0x62, 0x50, 0],
+  Numpad3: [0x63, 0x51, 0], Numpad4: [0x64, 0x4b, 0], Numpad5: [0x65, 0x4c, 0],
+  Numpad6: [0x66, 0x4d, 0], Numpad7: [0x67, 0x47, 0], Numpad8: [0x68, 0x48, 0],
+  Numpad9: [0x69, 0x49, 0], NumpadAdd: [0x6b, 0x4e, 0], NumpadSubtract: [0x6d, 0x4a, 0],
+  NumpadMultiply: [0x6a, 0x37, 0], NumpadDivide: [0x6f, 0x35, 1], NumpadEnter: [0x0d, 0x1c, 1],
+  Minus: [0xbd, 0x0c, 0], Equal: [0xbb, 0x0d, 0], BracketLeft: [0xdb, 0x1a, 0],
+  BracketRight: [0xdd, 0x1b, 0], Backslash: [0xdc, 0x2b, 0], Semicolon: [0xba, 0x27, 0],
+  Quote: [0xde, 0x28, 0], Backquote: [0xc0, 0x29, 0], Comma: [0xbc, 0x33, 0],
+  Period: [0xbe, 0x34, 0], Slash: [0xbf, 0x35, 0],
+};
+const DIGIT_SC = [0x0b, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a];
+for (let d = 0; d <= 9; d++) KEY_MAP['Digit' + d] = [0x30 + d, DIGIT_SC[d], 0];
+const ALPHA_SC = {
+  A:0x1e,B:0x30,C:0x2e,D:0x20,E:0x12,F:0x21,G:0x22,H:0x23,I:0x17,J:0x24,
+  K:0x25,L:0x26,M:0x32,N:0x31,O:0x18,P:0x19,Q:0x10,R:0x13,S:0x1f,T:0x14,
+  U:0x16,V:0x2f,W:0x11,X:0x2d,Y:0x15,Z:0x2c,
+};
+for (const [ch, sc] of Object.entries(ALPHA_SC)) KEY_MAP['Key' + ch] = [ch.charCodeAt(0), sc, 0];
+for (let f = 1; f <= 12; f++) KEY_MAP['F' + f] = [0x6f + f, f <= 10 ? 0x3a + f : (f === 11 ? 0x57 : 0x58), 0];
+
+function mapMouse(e) {
+  const r = (stageEl || canvas).getBoundingClientRect();
+  const x = Math.max(0, Math.min(curWidth - 1, Math.floor(((e.clientX - r.left) * curWidth) / r.width)));
+  const y = Math.max(0, Math.min(curHeight - 1, Math.floor(((e.clientY - r.top) * curHeight) / r.height)));
+  return [x, y];
+}
+
+window.addEventListener('keydown', (e) => {
+  if (controls.isOpen()) {
+    controls.handleModalKeyDown(e);
+    return;
+  }
+  if (!window.playableState.ready || paused || netUi?.isOpen?.()) return;
+  if (e.code === 'F7' || e.code === 'F8' || e.code === 'F9' || e.code === 'F10') {
+    if (e.repeat) {
+      e.preventDefault();
+      return;
+    }
+    if (hdController.onKeyDown(e.code)) {
+      e.preventDefault();
+      return;
+    }
+  }
+  if (window.playableState.media?.activeSmack && e.code === 'Space') {
+    if (!e.repeat) triggerEscape();
+    e.preventDefault();
+    return;
+  }
+  const is3dDriving = driving();
+  const res = controls.resolveKey(e.code, {
+    active3d: is3dDriving, dropSlot: hdController.getLatestScene()?.equipment?.dropSlot,
+  });
+  if (res.hdAction) {
+    if (!e.repeat) {
+      if (res.hdAction === '__HD_MODE__') hdController.cycleViewMode();
+      else if (res.hdAction === '__HD_CLASSIC__')
+        hdController.setViewMode(window.playableState.hd?.mode === 'classic' ? 'hd' : 'classic');
+      else if (res.hdAction === '__HD_PREV__' && window.playableState.hd?.mode !== 'classic') hdController.cycleRenderStyle(-1);
+      else if (res.hdAction === '__HD_STYLE__' && window.playableState.hd?.mode !== 'classic') hdController.cycleRenderStyle();
+      else if (res.hdAction === '__HD_LIGHT__' && window.playableState.hd?.mode !== 'classic') hdController.cycleLightingPreset();
+      else if (res.hdAction === '__HD_HUD__' && window.playableState.hd?.mode !== 'classic') hdController.onKeyDown('F10');
+    }
+    e.preventDefault();
+    return;
+  }
+  if (res.isMenu) {
+    if (!e.repeat) triggerEscape();
+    e.preventDefault();
+    return;
+  }
+  // Let held keys (especially Backspace) repeat in shell editors only.
+  if (e.repeat && (is3dDriving || res.remapped || activeKeys.get(e.code) !== e.code)) {
+    e.preventDefault();
+    return;
+  }
+  const m = KEY_MAP[res.targetCode];
+  if (!m) return;
+  if (autoReverse.input(e.code, res.targetCode, true, autoReverseEnabled(), performance.now())) {
+    e.preventDefault();
+    return;
+  }
+  // The guest can handle WM_KEYDOWN itself or call TranslateMessage.
+  // Injecting a parallel WM_CHAR would duplicate translated characters.
+  activeKeys.set(e.code, res.targetCode);
+  enqueue(1, m[0], m[1] | (m[2] << 16), 1);
+  e.preventDefault();
+});
+window.addEventListener('keyup', (e) => {
+  if (controls.isOpen() || !window.playableState.ready || netUi?.isOpen?.()) return;
+  if (e.code === 'Escape' || (!activeKeys.has(e.code) && controls.getState().bindings.menu === e.code)) {
+    e.preventDefault();
+    return;
+  }
+  const targetCode = activeKeys.get(e.code) || e.code;
+  activeKeys.delete(e.code);
+  if (autoReverse.input(e.code, targetCode, false, autoReverseEnabled(), performance.now())) {
+    e.preventDefault();
+    return;
+  }
+  const m = KEY_MAP[targetCode];
+  if (!m) return;
+  // Several physical controls can hold the same rack key.
+  if ([...activeKeys.values()].includes(targetCode)) {
+    e.preventDefault();
+    return;
+  }
+  enqueue(1, m[0], m[1] | (m[2] << 16), 0);
+  e.preventDefault();
+});
+window.addEventListener('blur', () => {
+  releaseAllInputs();
+});
+
+const gamepadBridge = createGamepadBridge({
+  onKey(code, down) {
+    if (!window.playableState.ready || paused || ended || controls.isOpen() || netUi?.isOpen?.()) return;
+    if (autoReverse.input('pad:' + code, code, down, autoReverseEnabled(), performance.now())) return;
+    if (code === 'Escape') {
+      if (down) triggerEscape();
+      return;
+    }
+    if (down && hdController.onKeyDown(code)) return;
+    const m = KEY_MAP[code];
+    if (!m) return;
+    enqueue(1, m[0], m[1] | (m[2] << 16), down ? 1 : 0);
+  },
+  onAction(action) {
+    if (!window.playableState.ready) return;
+    if (action === 'cycleViewMode') hdController.cycleViewMode();
+    else if (action === 'cycleLighting') hdController.cycleLightingPreset();
+    else if (action === 'cycleStyle') hdController.cycleRenderStyle();
+  },
+  onStatus(st) {
+    window.playableState.gamepad = st;
+    hdController.setGamepadStatus(st);
+  },
+});
+(function pollGamepad(now) {
+  if (!ended) {
+    if (window.playableState.ready && !paused) gamepadBridge.poll(now);
+    requestAnimationFrame(pollGamepad);
+  }
+})(performance.now());
+
+async function ensureAudioUnlocked() {
+  if (audioUnlocked) return;
+  try {
+    await audioOut.unlock();
+    audioUnlocked = true;
+    audioMuted = false;
+    const vol = Number(volInput.value) / 100;
+    audioOut.setMuted(false);
+    audioOut.setVolume(vol);
+    musicPlayer.setMuted(false);
+    musicPlayer.setMasterVolume(vol);
+    musicPlayer.unlock();
+    btnAudio.textContent = 'Mute Audio';
+    btnAudio.classList.add('active');
+  } catch (err) {
+    appendLog('Audio setup failed: ' + err);
+  }
+}
+
+const pointerTarget = stageEl || canvas;
+function releaseSecondary() {
+  const target = activeKeys.get('MouseRight');
+  if (!target) return false;
+  activeKeys.delete('MouseRight');
+  if (![...activeKeys.values()].includes(target)) {
+    const [vk, scan, ext] = KEY_MAP[target];
+    enqueue(1, vk, scan | (ext << 16), 0);
+  }
+  return true;
+}
+// Pointerup only arrives after the last button in a chord is released.
+pointerTarget.addEventListener('lostpointercapture', releaseSecondary);
+pointerTarget.addEventListener('pointercancel', releaseSecondary);
+pointerTarget.addEventListener('pointerdown', (e) => {
+  canvas.focus();
+  ensureAudioUnlocked();
+  if (hdController.handleSplitPointer(e, 'down')) {
+    pointerTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return;
+  }
+  pointerTarget.setPointerCapture(e.pointerId);
+  const [x, y] = mapMouse(e);
+  if (e.button === 2 && driving() && !paused && !controls.isOpen() && !netUi?.isOpen?.()) {
+    const action = controls.resolveKey('MouseRight', { active3d: true });
+    if (action.actionId === 'fireSecondary') {
+      const [vk, scan, ext] = KEY_MAP[action.targetCode];
+      activeKeys.set('MouseRight', action.targetCode);
+      enqueue(1, vk, scan | (ext << 16), 1);
+      e.preventDefault();
+      return;
+    }
+  }
+  if (e.button === 0) mouseButtons |= 1;
+  else if (e.button === 2) mouseButtons |= 2;
+  enqueue(4, e.button, 1, (x << 16) | (y & 0xffff));
+  e.preventDefault();
+});
+pointerTarget.addEventListener('pointermove', (e) => {
+  if (!(e.buttons & 2)) releaseSecondary();
+  if (hdController.handleSplitPointer(e, 'move')) return;
+  const [x, y] = mapMouse(e);
+  enqueue(3, x, y, mouseButtons);
+});
+pointerTarget.addEventListener('pointerup', (e) => {
+  if (e.button === 2 && releaseSecondary()) return;
+  if (hdController.handleSplitPointer(e, 'up')) return;
+  const [x, y] = mapMouse(e);
+  if (e.button === 0) mouseButtons &= ~1;
+  else if (e.button === 2) mouseButtons &= ~2;
+  enqueue(4, e.button, 0, (x << 16) | (y & 0xffff));
+});
+pointerTarget.addEventListener('contextmenu', (e) => e.preventDefault());
+
+btnAudio.onclick = async () => {
+  try {
+    const vol = Number(volInput.value) / 100;
+    if (!audioUnlocked) {
+      await audioOut.unlock();
+      audioUnlocked = true;
+      audioMuted = false;
+      audioOut.setMuted(false);
+      audioOut.setVolume(vol);
+      musicPlayer.setMuted(false);
+      musicPlayer.setMasterVolume(vol);
+      musicPlayer.unlock();
+    } else {
+      audioMuted = !audioMuted;
+      audioOut.setMuted(audioMuted);
+      musicPlayer.setMuted(audioMuted);
+      if (!audioMuted) musicPlayer.unlock();
+    }
+    btnAudio.textContent = audioMuted ? 'Unmute Audio' : 'Mute Audio';
+    btnAudio.classList.toggle('active', !audioMuted);
+  } catch (err) {
+    appendLog('Audio setup failed: ' + err);
+  }
+};
+volInput.oninput = () => {
+  const vol = Number(volInput.value) / 100;
+  if (audioUnlocked) audioOut.setVolume(vol);
+  musicPlayer.setMasterVolume(vol);
+};
+btnPause.onclick = () => {
+  paused = !paused;
+  hdController.setPaused(paused);
+  btnPause.textContent = paused ? 'Resume' : 'Pause';
+  if (paused) {
+    releaseAllInputs();
+    clearTimeout(pacingTimer);
+    deadline = 0;
+    pauseStartMs = performance.now();
+    if (audioUnlocked) audioOut.setPaused(true);
+    musicWasPlaying = musicPlayer.getState().playing;
+    if (musicWasPlaying) musicPlayer.pause();
+  } else {
+    simPausedMs += performance.now() - pauseStartMs;
+    if (audioUnlocked) audioOut.setPaused(false);
+    if (musicWasPlaying) musicPlayer.resume();
+    musicWasPlaying = false;
+    flushToWorker();
+  }
+};
+btnFull.onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else (stageEl || canvas).requestFullscreen?.();
+};
+btnReset.onclick = async () => {
+  if (resettingSaves) return;
+  resettingSaves = true;
+  try {
+    await idbQueue;
+    await overlayStore.clearAll();
+    location.reload();
+  } catch (err) {
+    resettingSaves = false;
+    appendLog(`Reset saves failed: ${err}`);
+  }
+};
+
+const worker = new Worker('./playable_worker.mjs', { type: 'module' });
+worker.onmessage = ({ data }) => {
+  if (data.kind === 'progress') {
+    statusEl.textContent = data.stage;
+    dropShell?.progress(data.stage, data.fraction);
+  } else if (data.kind === 'load') {
+    statusEl.textContent = `Loading assets ${data.loaded}/${data.total}…`;
+  } else if (data.kind === 'ready') {
+    simBaseMs = performance.now();
+    window.playableState.ready = true;
+    window.playableState.recomp = data.recomp || null;
+    statusEl.textContent = data.recomp
+      ? `Running (${data.recomp.exeHit && data.recomp.dllHit ? 'cached' : 'compiled'} in ${data.recomp.totalMs} ms)`
+      : 'Running';
+    dropShell?.ready();
+    // Populate HD asset archive asynchronously in the background (zero boot stall!).
+    if (selectedPkg) hdController.populateFromLocalPackage(selectedPkg);
+    else hdController.populateFromServerMeta(pageMeta);
+  } else if (data.kind === 'vfs-dirty') {
+    if (resettingSaves) return;
+    const { path, deleted, bytes } = data;
+    idbQueue = idbQueue
+      .then(() => (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .catch((err) => appendLog(`IDB save error (${path}): ${err}`));
+  } else if (data.kind === 'music') {
+    if (data.cmd === 1) musicPlayer.play(data.track);
+    else if (data.cmd === 2) musicPlayer.stop();
+    else if (data.cmd === 3) musicPlayer.pause();
+    else if (data.cmd === 4) musicPlayer.resume();
+    else if (data.cmd === 5) musicPlayer.setMusicVolume(data.volume);
+    window.playableState.music = musicPlayer.getState();
+  } else if (data.kind === 'anet-tx') {
+    netBridge?.send(data.channel, data.targetPeerId, data.msgType, data.bytes);
+  } else if (data.kind === 'frame') {
+    workerYields++;
+    const nowWall = performance.now();
+    const hdBefore = hdController.getState();
+    const hasGdiMenu = Boolean(data.hdScene?.gdiOverlay);
+    if (data.frame) {
+      curWidth = data.frame.width;
+      curHeight = data.frame.height;
+      // Avoid uploading 640x480 classic frames to a hidden WebGL canvas in full HD mode,
+      // but always present when a GDI menu/pause overlay is active.
+      if (hasGdiMenu || !data.hdScene?.active3d || (!data.fastSimActive && !canHideSoftwareFrame(hdBefore))) {
+        display.present(data.frame.indices, data.frame.palette, curWidth, curHeight, data.frame.paletteSeq);
+      }
+      window.playableState.frames++;
+      window.playableState.lastFrameSeq = data.frame.frameSeq;
+      recordSimFrame(nowWall);
+      if (escapeStage === -1 && !data.fastSimActive) escapeStage = 1;
+    }
+    if (data.hdScene) {
+      hdController.onSceneFrame(data.hdScene, nowWall);
+      controls.setDrivingLegend(Boolean(data.hdScene.active3d));
+    } else if (data.media) {
+      hdController.setActiveSmack(data.media.activeSmack || '', data.nowMs);
+    }
+    const st = display.getStats();
+    const hdSt = hdController.getState();
+    const simFps = getSimFps() || st.fps;
+    const { simStepMs, fastSimActive } = data;
+    Object.assign(window.playableState, { simFps, simStepMs, fastSimActive });
+    perfEl.textContent = hdSt.renderingHd && hdSt.stats
+      ? `hd: ${hdSt.stats.fps.toFixed(1)} fps | ${hdSt.stats.backend} (${hdSt.stats.width}x${hdSt.stats.height}) | draws: ${hdSt.stats.drawCalls} | sim: ${simFps.toFixed(1)} fps (${simStepMs.toFixed(1)} ms${fastSimActive ? ' · fast' : ''})`
+      : `fps: ${simFps.toFixed(1)} | p95: ${st.p95Ms.toFixed(1)} ms | mode: ${st.mode} (${st.width}x${st.height})`;
+    window.playableState.audio = data.audio;
+    window.playableState.media = data.media || null;
+    window.playableState.anet = data.anet || null;
+    window.playableState.music = musicPlayer.getState();
+    if (data.audio) {
+      const rms = data.audio.meter?.rms ?? 0;
+      const m = window.playableState.music;
+      const mStr = m.playing ? ` | music: trk ${m.track}` : '';
+      audioEl.textContent = `audio: ${audioMuted ? 'muted' : 'live'} | voices: ${data.audio.active} | plays: ${data.audio.plays} | rms: ${rms.toFixed(3)}${mStr}`;
+    }
+    waitingWorker = true;
+    // Keep an absolute frame clock. Polling yields never consume a frame
+    // budget. Sample queued input at wake-up, while the worklet keeps draining.
+    if (!data.hasFrame || !simRate) {
+      flushChannel.port2.postMessage(null);
+    } else {
+      const rate = data.hdScene?.active3d && !hasGdiMenu ? simRate : 60;
+      const period = 1000 / rate;
+      if (!deadline || rate !== lastRate) deadline = nowWall;
+      lastRate = rate;
+      deadline = Math.max(nowWall, deadline + period);
+      const wait = deadline - performance.now();
+      if (wait > 0) pacingTimer = setTimeout(flushToWorker, wait);
+      else flushChannel.port2.postMessage(null);
+    }
+  } else if (data.kind === 'done') {
+    ended = true;
+    window.playableState.done = data;
+    statusEl.textContent = `Exited (code ${data.code})`;
+    if (data.error) appendLog(data.error);
+  } else if (data.kind === 'error') {
+    ended = true;
+    window.playableState.error = data.message;
+    statusEl.textContent = 'Error';
+    dropShell?.fail(data.message);
+    appendLog(data.message);
+  } else if (data.kind === 'stderr') {
+    if (data.text.includes('UNHANDLED') || data.text.includes('failed')) {
+      appendLog(data.text);
+    }
+  }
+};
+worker.onerror = (e) => {
+  ended = true;
+  window.playableState.error = e.message;
+  statusEl.textContent = 'Worker Error';
+  dropShell?.fail(e.message);
+  appendLog(e.message);
+};
+
+if (dropShell && selectedPkg) {
+  worker.postMessage({
+    kind: 'start-local',
+    inputSab,
+    audioSab,
+    netRxSab,
+    profile,
+    pkg: {
+      game: selectedPkg.game,
+      exeName: selectedPkg.exeName,
+      dllName: selectedPkg.dllName,
+      exeFile: selectedPkg.exeFile,
+      dllFile: selectedPkg.dllFile,
+      exeUrl: selectedPkg.exeUrl,
+      dllUrl: selectedPkg.dllUrl,
+      exeSize: selectedPkg.exeSize,
+      dllSize: selectedPkg.dllSize,
+      exeCacheKey: selectedPkg.exeCacheKey,
+      dllCacheKey: selectedPkg.dllCacheKey,
+      preloadFiles: selectedPkg.preloadFiles,
+      lazyFiles: selectedPkg.lazyFiles,
+      musicTracks: selectedPkg.musicTracks,
+      skipRemoteMovies: Boolean(selectedPkg.skipRemoteMovies),
+    },
+  });
+} else {
+  canvas.focus();
+  worker.postMessage({ kind: 'start', inputSab, audioSab, netRxSab, profile });
+}
