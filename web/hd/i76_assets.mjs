@@ -548,11 +548,52 @@ export function parseMission(bytes, archive, missionPath = '') {
     roads: segments.map(data => roadFrom(data, terrain)).filter(Boolean) };
 }
 
+// The chassis mesh can be shared across variants. Prefer the source
+// object family when present and the exact VCF -> VDF reference at lookup.
+function vehicleDefinition(bytes) {
+  if (!bytes || field(bytes, 0, 4) !== 'BWD2') return;
+  let name, source, body;
+  for (const [tag, data] of chunks(bytes, 8)) {
+    if (tag === 'VDFC' && data.length >= 20) name = field(data, 0, 20).trim();
+    if (tag === 'SOBJ') source ??= /^([a-z]{2})\d_sor$/i.exec(field(data, 0, 8))?.[1];
+    if (tag === 'VGEO') body ??= /^([a-z]{2})\d\dbdy/i.exec(field(data, 4, 8))?.[1];
+  }
+  if (!name || !/^[a-z][a-z0-9 '()-]+$/i.test(name)) return;
+  if (!name.includes(' ') && /\d/.test(name)) return;
+  return { name: name.toUpperCase(), family: (source || body)?.toLowerCase() };
+}
+
 export function createAssetArchive({ files, readFileSync } = {}) {
   const loose = new Map(), aliases = new Map(), mounts = new Map(), geos = new Map();
   const tables = createMaterialTables(getBytes);
-  let textures = new WeakMap();
+  let textures = new WeakMap(), vehicleNames;
+  function getVehicleName(reference) {
+    if (!reference) return;
+    if (!vehicleNames) {
+      vehicleNames = new Map();
+      const files = new Set(aliases.keys());
+      for (const zfs of mounts.values()) {
+        for (const table of [zfs.entries, zfs.members])
+          for (const key of table.keys()) if (key.endsWith('.vdf')) files.add(key);
+      }
+      for (const key of files) {
+        if (!key.endsWith('.vdf')) continue;
+        const def = vehicleDefinition(getBytes(key));
+        if (!def) continue;
+        vehicleNames.set(key, def.name);
+        if (def.family) {
+          // Ambiguous families need a configuration to distinguish them.
+          const prior = vehicleNames.get(def.family);
+          vehicleNames.set(def.family, prior === undefined || prior === def.name ? def.name : null);
+        }
+      }
+    }
+    const key = base(reference);
+    const vdf = key.endsWith('.vcf') ? tables.getVcfInfo(key)?.vdfName : key;
+    return vehicleNames.get(vdf) ?? undefined;
+  }
   function invalidate() {
+    vehicleNames = undefined;
     geos.clear();
     tables.clear();
     textures = new WeakMap();
@@ -625,7 +666,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     }
     return cache.get(key);
   }
-  const archive = { addLoose, addZfs, getBytes, loadGeo, loadTexture, classifyRoadSurface,
+  const archive = { getVehicleName, addLoose, addZfs, getBytes, loadGeo, loadTexture, classifyRoadSurface,
     getTmtTable: tables.getTmtTable, getVtfBindings: tables.getVtfBindings,
     getVcfInfo: tables.getVcfInfo, resolveMaterialFrame: tables.resolveMaterialFrame,
     loadMission: path => parseMission(getBytes(path), archive, path) };

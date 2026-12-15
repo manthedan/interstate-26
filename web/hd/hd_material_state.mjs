@@ -42,6 +42,9 @@ function configurations(fs) {
     bytes ||= archive?.getBytes(vcfName);
     const state = {};
     if (bytes && field(bytes,0,4) === 'bwd2' && field(bytes,20,4) === 'vcfc') {
+      // Generated melee configurations exist only in the worker overlay.
+      const vdf = field(bytes,44,13);
+      if (/^[\w-]{1,8}\.vdf$/.test(vdf)) state.vdfName = vdf;
       const name = field(bytes,57,13);
       if (/^[\w-]{1,8}\.vtf$/.test(name)) {
         state.vtfName = name;

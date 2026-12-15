@@ -453,6 +453,10 @@ export function createSceneExtractor(mod) {
     if (!read(owner, 84) || u(0) !== state.id) return;
     const count = u(80), active = u(4);
     if (!count || count > 7) return;
+    // The seven flags following the link list include the selected slot.
+    // Read them before the scratch buffer is reused for individual mounts.
+    const linkedSlots = [];
+    for (let i = 0; i < count; i++) if (u(40 + i*4) === 1) linkedSlots.push(i);
     const weapons = [];
     let primaryWeapon, dropSlot;
     for (let slot = 0; slot < count; slot++) {
@@ -493,7 +497,7 @@ export function createSceneExtractor(mod) {
       if (!slot) primaryWeapon = { name, ammo, maxAmmo, active: selected, firing };
       else weapons.push({ slot, name, ammo, maxAmmo, selected, firing });
     }
-    return { primaryWeapon, weapons, dropSlot };
+    return { primaryWeapon, weapons, dropSlot, linkedSlots };
   }
 
   let vehicle;
@@ -574,8 +578,8 @@ export function createSceneExtractor(mod) {
     }
     // Keep optional equipment alongside the scene. The replay format
     // serializes the original telemetry record verbatim.
-    const { dropSlot, ...rack } = loadout ?? {};
-    return { equipment: { specials, dropSlot },
+    const { dropSlot, linkedSlots, ...rack } = loadout ?? {};
+    return { equipment: { specials, dropSlot, linkedSlots },
       telemetry: { armor, wheels, gear, rpm, throttle, target, radarBlips, enemies, wrecks, wrecked, ...rack } };
   }
 

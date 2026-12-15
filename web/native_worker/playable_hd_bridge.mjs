@@ -34,6 +34,8 @@ function needsArchiveFile(relPath) {
   const low = relPath.toLowerCase();
   return (
     low.endsWith('.zfs') ||
+    low.endsWith('.vdf') ||
+    low.endsWith('.vcf') ||
     low.endsWith('.msn') ||
     low.endsWith('.cbt') ||
     low.endsWith('.rac') ||
@@ -231,7 +233,7 @@ export function createHdController({
   }
 
   function applyVisibility(showHd3d, showHdMovie) {
-    const useWide = showHd3d && viewMode !== 'classic';
+    const useWide = showHd3d && viewMode === 'hd';
     stageEl?.classList.toggle('hd-active', useWide);
     if (hdCanvas) hdCanvas.hidden = !showHd3d;
     if (hdHudCanvas) hdHudCanvas.hidden = !showHd3d;
@@ -647,6 +649,7 @@ export function createHdController({
       splitRatio,
       classicCanvas,
       scene: sampled,
+      getVehicleName: archive.getVehicleName,
       hdStats,
       packStats: state.packStats,
       hudStyle,

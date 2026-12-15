@@ -32,10 +32,10 @@ export function createHdHudOverlay(canvas, atlas) {
     c.lineWidth = width;
     c.stroke();
   }
-  function label(text, x, y, color = cream, size = 12) {
+  function label(text, x, y, color = cream, size = 12, maxWidth) {
     c.fillStyle = color;
     c.font = 'bold ' + size + 'px monospace';
-    c.fillText(text, x, y);
+    c.fillText(text, x, y, maxWidth);
   }
   function panel(x, y, w, h, r = 6) {
     c.beginPath();
@@ -177,39 +177,50 @@ export function createHdHudOverlay(canvas, atlas) {
     c.restore();
     disc(x - 1, y - 1, 1, '#ffffff80');
   }
-  function counter(x, y, weapon, primary = false, scale = 1) {
-    const enabled = primary ? weapon?.active : weapon?.selected;
-    const hot = weapon?.firing;
-    c.save();
-    c.translate(x, y + (hot ? 2 : 0));
-    if (scale !== 1) c.scale(scale, scale);
-    steel(0, 0, 248, 42);
-    panel(15, 7, 139, 28, 3);
-    lamp(26, 21, hot ? '#fff4a0' : enabled ? '#ff571d' : '#743524');
-    c.fillStyle = hot ? '#fff9b9' : enabled ? '#ff6845' : weapon ? cream : '#a39f81';
-    c.font = 'bold 15px monospace';
-    if (enabled && !comic) {
-      c.shadowBlur = 6;
-      c.shadowColor = '#ff3820';
+  function weaponRack(t, equipment, w, h) {
+    const rows = [];
+    const { linkedSlots = [], dropSlot, specials = [] } = equipment ?? {};
+    function add(item, slot) {
+      const selected = item.active || item.selected;
+      const linked = linkedSlots.length > 1 && linkedSlots.includes(slot);
+      const shortcut = slot === dropSlot && slot < 5 ? ' Q' : selected ? ' SPC' : linked ? ' LNK' : '';
+      rows.push({ item, badge: String(slot + 1) + shortcut, selected, linked });
     }
-    c.fillText(weapon?.name ?? (primary ? '—' : 'EMPTY'), 92, 22, 112);
-    c.shadowBlur = 0;
-    const digits =
-      weapon?.ammo == null && (weapon || primary)
-        ? '----'
-        : String(Math.min(9999, Math.max(0, Math.floor(weapon?.ammo ?? 0)))).padStart(4, '0');
-    const reel = c.createLinearGradient(0, 7, 0, 35);
-    reel.addColorStop(0, '#050604');
-    reel.addColorStop(0.43, '#393933');
-    reel.addColorStop(1, '#050604');
-    for (let i = 0; i < 4; i++) {
-      const a = 159 + 18 * i;
-      c.fillStyle = comic ? '#171815' : reel;
-      c.fillRect(a, 7, 17, 28);
-      label(digits[i], a + 8.5, 22, weapon ? '#fffdf2' : '#969886', 22);
-      line(a, 21, a + 17, 21, '#00000055');
+    if (t.primaryWeapon) add(t.primaryWeapon, 0);
+    t.weapons?.forEach((item, i) => add(item, item.slot ?? i + 1));
+    for (const item of specials) {
+      const key = 6 + item.slot;
+      rows.push({ item, badge: key === 6 && dropSlot == null ? '6 Q' : String(key), selected: item.active });
+    }
+    if (!rows.length) return h;
+    const step = 34, height = rows.length * step + 18, top = h - 16 - height;
+    c.save();
+    c.translate(w - 290, top);
+    steel(0, 0, 274, height);
+    panel(9, 8, 256, height - 16, 4);
+    for (const [i, { item, badge, selected, linked }] of rows.entries()) {
+      const y = 25 + i * step;
+      const accent = item.firing ? '#fff9b9' : selected ? amber : linked ? green : '#bbb99d';
+      if (i) line(15, y - 17, 259, y - 17, '#ccb58155');
+      c.fillStyle = accent;
+      c.fillRect(16, y - 10, 48, 20);
+      label(badge, 40, y + 1, dark, 14);
+      if (linked) line(12, y - 11, 12, y + 11, green, 3);
+      c.textAlign = 'left';
+      label(item.name, 72, y, item.broken ? '#ff6845' : selected || item.firing ? accent : cream, 15, 130);
+      const fraction = item.maxAmmo > 0 ? clamp(item.ammo / item.maxAmmo) : null;
+      const warn = item.broken || item.ammo === 0 || (fraction != null && fraction <= .1)
+        ? '#ff6845' : fraction != null && fraction <= .25 ? amber : null;
+      c.textAlign = 'right';
+      label(item.broken ? '—' : String(item.ammo ?? '—'), 257, y, warn ?? '#fffdf2', 19, 51);
+      c.textAlign = 'center';
+      if (fraction != null) {
+        line(72, y + 11, 257, y + 11, '#595c48', 3);
+        line(72, y + 11, 72 + 185 * fraction, y + 11, warn ?? accent, 3);
+      }
     }
     c.restore();
+    return top;
   }
   function damage(t, w, now) {
     c.save();
@@ -432,16 +443,27 @@ export function createHdHudOverlay(canvas, atlas) {
     row('CHASSIS', target.chassisPct, '#ff794e', y+(compact ? 12 : 16));
   }
 
+  function displayTarget(scene, getVehicleName) {
+    const target = scene?.telemetry?.target;
+    if (!target) return;
+    // Replay telemetry contains a mesh key, never a display label.
+    const state = scene.entities?.find(e => e.vehicleRootId === target.id && e.matState)?.matState;
+    const family = /^([a-z]{2})\d\dbdy/i.exec(target.name)?.[1];
+    const name = getVehicleName?.(state?.vdfName) || getVehicleName?.(state?.vcfName) || getVehicleName?.(state?.family) ||
+      getVehicleName?.(family) || (target.kind === 'ally' ? 'ALLY' : target.kind === 'enemy' ? 'RAIDER' : 'TARGET');
+    return { ...target, name };
+  }
+
   function lockCard(target) {
     if (!Number.isFinite(target?.distanceM)) return;
     const text = (target.name || 'TARGET').toUpperCase() + '  ' + Math.round(target.distanceM) + ' M';
     const color = target.kind === 'ally' ? green : amber;
     panel(16, 196, 216, 62);
-    label('LOCK  ' + text, 124, 209, color, 14);
+    label(text, 124, 209, color, 14, 200);
     protectionBars(target, 24, 223, 200, false);
   }
 
-  function lockWorld(target, camera, w, h) {
+  function lockWorld(target, camera, w, h, rackTop, left) {
     if (!Number.isFinite(target?.distanceM) || !target.worldPos || !camera) return;
     const text = (target.name || 'TARGET').toUpperCase() + '  ' + Math.round(target.distanceM) + ' M';
     const pct = target.armorPct;
@@ -458,12 +480,22 @@ export function createHdHudOverlay(canvas, atlas) {
     c.save();
     c.shadowColor = '#180c04';
     c.shadowBlur = 3;
-    if (depth <= 0.06 || x < 20 || x > w - 20 || y < 20 || y > h - 20) {
+    if (depth <= 0.06 || x < left + 20 || x > w - 20 || y < 20 || y > h - 20) {
       const vx = dx, vy = depth <= 0 ? Math.max(Math.abs(dy), -depth * 0.45) : dy;
       // Stay above the tachometer when the enemy is directly behind us.
       const inset = vy > 0 ? 207 : 130;
       const k = 1 / Math.max(0.001, Math.abs(vx) / (w / 2 - 35), Math.abs(vy) / (h / 2 - inset));
-      c.translate(w / 2 + vx * k, h / 2 + vy * k);
+      const ax = Math.max(left + 24, w / 2 + vx * k);
+      let ay = h / 2 + vy * k;
+      if (ax > w - 310) ay = Math.min(ay, rackTop - 24);
+      if (left) {
+        c.save();
+        c.translate(w - 264, rackTop - 282);
+        lockCard(target);
+        c.restore();
+        if (ax > w - 264) ay = Math.min(ay, rackTop - 110);
+      }
+      c.translate(ax, ay);
       c.rotate(Math.atan2(vy, vx));
       for (const side of [-1, 1]) {
         line(-10, side * 12, 6, 0, dark, 8);
@@ -481,20 +513,17 @@ export function createHdHudOverlay(canvas, atlas) {
           line(u, v, u, v - b * len, ink, width);
         }
       }
-      let cx = Math.max(80, Math.min(w - 80, x));
-      let top = y - ry > 60 ? y - ry - 56 : y + ry + 8;
-      // Keep the floating target pill out of top-left radar and top-right MR. DAMAGE.
-      if (top < 218 && cx + 74 > w - 234) {
-        if (y + ry + 58 < h - 160) top = Math.max(218, y + ry + 8);
-        else cx = Math.min(cx, w - 314);
-      } else if (top < 266 && cx - 74 < 240) {
-        if (y + ry + 58 < h - 96) top = Math.max(266, y + ry + 8);
-        else cx = Math.max(cx, 316);
-      }
-      top = Math.max(12, Math.min(h - 60, top));
-      panel(cx - 74, top, 148, 48, 3);
-      label(text, cx, top + 11, color, 14);
-      protectionBars(target, cx - 68, top + 22, 136, true);
+      const half = Math.min(132, Math.max(left ? 108 : 80, text.length * 4.3 + 10));
+      const height = left ? 58 : 48;
+      const cx = Math.max(left + half + 8, Math.min(w - half - 8, x));
+      let top = y - ry > height + 12 ? y - ry - height - 8 : y + ry + 8;
+      const minY = !left && cx - half < 240 ? 266 : !left && cx + half > w - 234 ? 218 : 12;
+      const bottom = Math.min(cx + half > w - 298 ? rackTop - 8 : h - 12,
+        Math.abs(cx - w / 2) < half + 124 ? h - 188 : h);
+      top = Math.max(minY, Math.min(bottom - height, top));
+      panel(cx - half, top, half * 2, height, 3);
+      label(text, cx, top + 11, color, 14, half * 2 - 12);
+      protectionBars(target, cx - half + 6, top + 22, 2 * half - 12, !left);
     }
     c.restore();
   }
@@ -588,6 +617,7 @@ export function createHdHudOverlay(canvas, atlas) {
       classicCanvas,
       mapWorld,
       scene,
+      getVehicleName,
       hdStats = {},
       mirrorSource = hdStats.mirrorSource,
       packStats = {},
@@ -624,15 +654,13 @@ export function createHdHudOverlay(canvas, atlas) {
         c.fillStyle = '#08080a';
         c.fillRect(0, 0, x, h);
         c.imageSmoothingEnabled = false;
-        const aspect = (classicCanvas.width || 640) / Math.max(1, classicCanvas.height || 480);
-        const cw = Math.round(h * aspect);
-        const cx = Math.round((w - cw) * 0.5);
-        c.drawImage(classicCanvas, cx, 0, cw, h);
+        c.drawImage(classicCanvas, 0, 0, w, h);
         c.restore();
         if (hudStyle !== 'off') {
           line(x, 0, x, h, amber, 3 * s);
           c.save();
-          c.translate(Math.max(140 * s, Math.min(w - 140 * s, x)), x > w / 2 || scene?.camera?.mode === 0 ? 132 * s : 32 * s);
+          // Place the caption on the HD side, clear of the Classic gauges.
+          c.translate(Math.min(w - 144 * s, x + 144 * s), scene?.camera?.mode === 0 ? 132 * s : 32 * s);
           c.scale(s, s);
           panel(-136, -16, 272, 32);
           label('CLASSIC 1997 ◀  │  ▶ HD REMASTER', 0, 1, amber, 13);
@@ -687,31 +715,23 @@ export function createHdHudOverlay(canvas, atlas) {
           c.rect(r.x, 0, r.width + 46, r.y + r.height + 3);
           c.clip('evenodd');
         }
+        if (mode !== 'split' && comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
+        const target = displayTarget(scene, getVehicleName);
+        const left = mode === 'split' ? x / s : 0;
+        if (W - left >= 300) {
+          const rackTop = weaponRack(t, scene?.equipment, W, H);
+          c.save();
+          c.beginPath();
+          c.rect(left, 0, W - left, H);
+          c.rect(W - 298, rackTop - 8, 298, H - rackTop + 8);
+          c.clip('evenodd');
+          lockWorld(target, hdStats.lastCamera ?? scene?.camera, W, H, rackTop, left);
+          c.restore();
+        }
         if (mode !== 'split' && hudStyle === 'hd') {
-          if (comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
-          lockWorld(t.target, hdStats.lastCamera ?? scene?.camera, W, H);
           radar(t, now);
-          lockCard(t.target);
+          lockCard(target);
           damage(t, W, now);
-          const center = layout ? layout.badges.x + layout.badges.width / 2 : W / 2;
-          counter(center - 124, 16, t.primaryWeapon, true);
-          const auxList = t.weapons ?? [];
-          const auxCount = Math.min(6, Math.max(3, ...auxList.map((w, i) => w.slot ?? i + 1)));
-          const auxScale = auxCount > 3 ? 0.88 : 1;
-          const auxStep = auxCount > 3 ? 40 : 46;
-          const auxX = W - 16 - 248 * auxScale;
-          const auxTop = H - 12 - auxCount * auxStep;
-          for (let i = 0; i < auxCount; i++) {
-            const weapon = auxList.find((item, j) => (item.slot ?? j + 1) === i + 1);
-            counter(auxX, auxTop + i * auxStep, weapon, false, auxScale);
-          }
-          for (const item of scene?.equipment?.specials ?? []) {
-            const y = auxTop - 25 * (3 - item.slot);
-            panel(W - 226, y, 210, 22, 4);
-            label(String(6 + item.slot), W - 211, y + 11, amber, 14);
-            label(item.name, W - 132, y + 11, item.broken ? '#ff6845' : item.active ? amber : cream, 14);
-            label(item.broken ? '—' : String(item.ammo), W - 36, y + 11, cream, 15);
-          }
           drum(t.headingDeg || 0, H);
           status(W, hdStats, packStats, gamepad, layout?.badges);
           banner(toast, W, layout?.toast);
