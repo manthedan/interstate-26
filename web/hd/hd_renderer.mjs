@@ -8,7 +8,6 @@ import { createVoxelExperimentRenderer } from './hd_exp_voxel.mjs';
 import { createSplatExperimentRenderer } from './hd_exp_splat.mjs';
 import { createRaytraceExperimentRenderer } from './hd_exp_raytrace.mjs';
 import { createStylizedPostProcessor, stylizedCamera, STYLIZED_MODES } from './hd_exp_styles.mjs';
-import { vehicleVariants } from './hd_vehicle_variants.mjs';
 import { createVfx, FX } from './hd_vfx.mjs';
 import { createBiome, skidmarks } from './hd_biome.mjs';
 
@@ -1421,8 +1420,7 @@ function groundPose(t, terrain) {
   return pose;
 }
 
-// The bundled caltrop sculpt fits a flat four-metre attachment. Scatter
-// small instances across its footprint and restore relief at draw time.
+// Scatter low-relief custom caltrops across the attachment footprint.
 // Leave full-height custom replacements alone.
 function caltropField(t, bounds, terrain) {
   // A zero-height stock GEO already depicts the whole field.
@@ -1696,7 +1694,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
     let view = { ...b, texName, alphaTest: b.alphaTest || !!frame?.isTransparent };
     // Animated lamps use their authored two-sided RGB, not the procedural
     // warm/red lens shader. Keep the unlit phase non-emissive.
-    if (/^cp\d\dlb[fb]/i.test(texName)) view.materialClass = frame.isEmissive ? 'emissive' : 'matte';
+    if (/^cp\d\dlb[fb]/i.test(texName)) view.materialClass = frame?.isEmissive ? 'emissive' : 'matte';
     else if (enhance && !pack?.getTextureOverride?.(texName))
       view = enhancer.bindTexture(view, imageFor(texName));
     variants.set(texName, view);
@@ -1713,7 +1711,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
     const bytes =
       image.bytes ?? image.data ?? (ArrayBuffer.isView(image) || image instanceof ArrayBuffer ? image : null);
     if (bytes && !image.rgba) {
-      // Built-in GLBs embed the same finishes independently. Verify every
+      // External GLBs embed the same finishes independently. Verify every
       // byte before sharing a decoded texture (and hence a draw bucket).
       const data = new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength);
       let variants = embedded.get(data.length);
@@ -2164,19 +2162,11 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
       stats.activeExplosions = vfx.explosions.length;
       stats.experiment = null;
       if (stats.fleetMode === 'enhanced') prepareVehicles(scene.entities);
-      stats.enhancedMeshes = enhanced.size;
-      const variants = vehicleVariants(scene.entities);
+      const tags = pack?.modelTags?.(scene.entities);
       // All paths resolve the same root-local model. The conversion caches
       // key by its identity so changing fleets never reuses a stale mesh.
       function modelFor(e) {
-        const tag = variants.get(e.vehicleRootId || e.rootId);
-        let model = pack?.getModelOverride?.(e.asset, tag);
-        const custom = !!model;
-        // Native F1 hood UVs carry the owner's paint and panel damage.
-        const cabin = e.isCockpit && stats.fleetMode === 'enhanced' &&
-          !(e.matState && /51bdyf/i.test(e.asset));
-        if (!model && (stats.fleetMode === 'sculpted' || !e.vehicleRootId || cabin))
-          model = options.builtin?.getModelOverride(e.asset, tag);
+        let model = pack?.getModelOverride?.(e.asset, tags?.get(e.vehicleRootId || e.rootId));
         if (model) {
           // Kick off every decode together. Retain the native sign until
           // the whole replacement can be drawn without white placeholders.
@@ -2185,12 +2175,18 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
             if (b.embeddedTexture && texture(b.texName, b.embeddedTexture) === white) pending = true;
           if (pending && stockModel(e.asset)) model = null;
         }
-        if (model && custom) stats.customModels++;
-        if (model) stats.glbOverrides++;
-        else {
+        if (model) {
+          stats.customModels++;
+          stats.glbOverrides++;
+        } else {
           if (vfx.cards.has(e)) return null;
-          if (stats.fleetMode === 'enhanced') model = enhanced.get(e.asset);
-          model ??= stockModel(e.asset);
+          model = stockModel(e.asset);
+          if (model && stats.fleetMode === 'enhanced') {
+            // F1 interiors and world objects have independent local pivots.
+            // Reuse the assembled version for split vehicle panels.
+            if (!enhanced.has(e.asset)) enhanced.set(e.asset, enhancer.geometry(model));
+            model = enhanced.get(e.asset);
+          }
         }
         if (model?.shadowMesh) stats.enhancedParts++;
         if (model && e.isPlayerPart && e.classId === 62 && /[lr]wl/.test(e.asset)) stats.playerWheels++;
@@ -2214,6 +2210,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
         api.trackSubmission();
         const info = entry.renderer.getStats();
         stats.experiment = info;
+        stats.enhancedMeshes = enhanced.size;
         stats.drawCalls = info.drawCalls ?? (style === 'splat' ? 2 : 1);
         stats.entities = info.entities ?? info.instances;
         stats.triangles = info.triangles ?? 0;
@@ -2290,7 +2287,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
             continue;
           }
         }
-        if (e.classId === 62 && stats.fleetMode !== 'sculpted')
+        if (e.classId === 62)
           t = wheelPose(t, model, e.matState?.wheelSpinRad);
         const field = e.flight?.ground && e.asset === 'mcaltrop.geo' && distance < 120 &&
           caltropField(t, model.bounds, world?.terrain);
@@ -2356,6 +2353,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
       if (rearPass) prepareMirror(rear, light);
       api.frame(uniforms, draws, count, used, params, stats.style, camera, rearPass);
       if (cockpit) stats.mirrorSource = api.mirrorSource();
+      stats.enhancedMeshes = enhanced.size;
       stats.cachedMeshes = meshes.size;
     },
     getStats() {

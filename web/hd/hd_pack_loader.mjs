@@ -1,5 +1,3 @@
-import { resolveVehicleVariantStem } from './hd_vehicle_variants.mjs'
-
 // Static glTF 2.0 triangle meshes. No network requests or external buffer reads.
 const MAGIC = 0x46546c67, JSON_CHUNK = 0x4e4f534a, BIN_CHUNK = 0x004e4942
 const components = {
@@ -511,7 +509,7 @@ function assembleBody(middle, panels, offsets) {
 
 /** Incremental loads. Last successful entry wins. A bad file leaves the previous
  * override intact. Await loadEntries before rendering, then all reads are sync. */
-export function createRemasterPack({ decodeImage = browserImage } = {}) {
+export function createRemasterPack({ decodeImage = browserImage, resolveVariant } = {}) {
   const models = new Map(), textures = new Map(), movies = new Map()
   let generation = 0, parsedModels = 0, rawCatalog = false
 
@@ -541,7 +539,7 @@ export function createRemasterPack({ decodeImage = browserImage } = {}) {
     // Exact custom LODs win. For stock stems, look up the root-local
     // replacement before falling back to the ordinary model.
     if (models.has(key)) {
-      const variant = tag && resolveVehicleVariantStem(tag, key)
+      const variant = tag && resolveVariant?.(tag, key)
       return exactModel(variant && models.has(variant) ? variant : key)
     }
     const match = exterior.exec(key)
@@ -551,7 +549,7 @@ export function createRemasterPack({ decodeImage = browserImage } = {}) {
     }
     const [, family, part] = match
     const base = family + '11'
-    const resolve = suffix => tag ? resolveVehicleVariantStem(tag, base + suffix) : base + suffix
+    const resolve = suffix => tag && resolveVariant ? resolveVariant(tag, base + suffix) : base + suffix
     const middle = resolve(part)
     const model = exactModel(middle) ?? exactModel(base + part)
     if (!model || part !== 'bdym' || !panelOffsets[family] ||
@@ -641,160 +639,9 @@ export function createRemasterPack({ decodeImage = browserImage } = {}) {
 
 export { createRemasterPack as createHdPackLoader }
 
-// Bump when the GLB writer, pack generators or directory format change.
-export const BUILT_IN_PACK_VERSION = 'glb1-fleet5-world2-combat3'
-const cacheName = 'i76-hd-sculpted-cache-v1'
-const groups = ['fleet', 'world', 'combat']
-
 function modelBytes({ bytes, buffer }) {
   const data = bytes ?? buffer
   if (data instanceof ArrayBuffer) return new Uint8Array(data)
   check(data instanceof Uint8Array, 'Expected GLB bytes')
   return data
-}
-
-// One structured-clone record. Lengths in generation order form a compact
-// directory, so one IndexedDB get restores the catalog without per-model copies.
-export function serializeSculptedPack(entries, parts = entries.map(modelBytes)) {
-  const directory = entries.map(({ name, relPath, bytes, buffer }) =>
-    ({ name, relPath, length: (bytes ?? buffer).byteLength }))
-  return { directory, blob: new Blob(parts) }
-}
-
-export async function deserializeSculptedPack({ directory, blob }) {
-  check(Array.isArray(directory) && directory.length && blob instanceof Blob, 'Invalid pack record')
-  // Overlap Blob reads in Chromium. Keep each model wholly in a single
-  // range so a view can directly reference its bytes without reassembly.
-  const ranges = []
-  let start = 0, offset = 0, first = 0
-  for (const [i, { name, relPath, length }] of directory.entries()) {
-    check(typeof name === 'string' && name && typeof relPath === 'string' &&
-      natural(length) && length >= 20 && offset + length <= blob.size, 'Invalid pack directory')
-    offset += length
-    if (offset - start >= 16 * 1024 * 1024 || i === directory.length - 1) {
-      ranges.push({ blob: blob.slice(start, offset), files: directory.slice(first, i + 1) })
-      start = offset
-      first = i + 1
-    }
-  }
-  check(offset === blob.size, 'Invalid pack size')
-  const parts = await Promise.all(ranges.map(async part => {
-    const buffer = await part.blob.arrayBuffer()
-    let pos = 0
-    return part.files.map(({ name, relPath, length }) => {
-      const bytes = new Uint8Array(buffer, pos, length)
-      const header = new DataView(buffer, pos, 12)
-      check(header.getUint32(0, true) === MAGIC && header.getUint32(4, true) === 2 &&
-        header.getUint32(8, true) === length, 'Invalid cached GLB')
-      pos += length
-      return { name, relPath, bytes }
-    })
-  }))
-  return parts.flat()
-}
-
-function openCache() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(cacheName, 1)
-    request.onblocked = () => {
-      request.onsuccess = () => request.result.close()
-      reject(new Error('Sculpted cache blocked'))
-    }
-    request.onupgradeneeded = () => request.result.createObjectStore('packs')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-  })
-}
-
-function cacheTransaction(db, record) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('packs', record ? 'readwrite' : 'readonly')
-    const store = tx.objectStore('packs')
-    const request = record ? store.put(record, BUILT_IN_PACK_VERSION) : store.get(BUILT_IN_PACK_VERSION)
-    tx.oncomplete = () => resolve(request.result)
-    tx.onabort = () => reject(tx.error)
-  })
-}
-
-// One generator per worker. Import only the group being built.
-export async function buildSculptedGroup(group) {
-  switch (group) {
-    case 'scenery': return (await import('./hd_builtin_pack.mjs')).buildBuiltinPackEntries({ sceneryOnly: true })
-    case 'fleet': return (await import('./hd_builtin_pack.mjs')).buildBuiltinPackEntries()
-    case 'world': return (await import('./hd_world_pack.mjs')).buildWorldPackEntries()
-    case 'combat': return (await import('./hd_combat_fleet_pack.mjs')).buildCombatFleetEntries()
-    default: throw new Error('Unknown sculpted pack group: ' + group)
-  }
-}
-
-async function workerBuild(group, cache) {
-  const worker = new Worker(new URL('./hd_pack_worker.mjs', import.meta.url), { type: 'module' })
-  try {
-    return await new Promise((resolve, reject) => {
-      worker.onerror = event => {
-        event.preventDefault()
-        reject(new Error(event.message))
-      }
-      worker.onmessageerror = reject
-      worker.onmessage = ({ data }) => {
-        if (data.kind !== 'built' || data.group !== group) return reject(new Error(data.message))
-        resolve({ blob: data.blob, entries: data.entries.map(({ name, relPath, buffer }) =>
-          ({ name, relPath, bytes: new Uint8Array(buffer) })) })
-      }
-      worker.postMessage({ kind: 'build', group, cache, version: BUILT_IN_PACK_VERSION })
-    })
-  } finally {
-    worker.terminate()
-  }
-}
-
-async function buildGroup(group, useWorkers, cache) {
-  if (useWorkers && typeof Worker === 'function') {
-    try { return await workerBuild(group, cache) } catch { /* Module workers blocked or unsupported. */ }
-  }
-  const entries = (await buildSculptedGroup(group)).map(({ name, relPath, bytes }) => ({ name, relPath, bytes }))
-  return { entries, blob: cache ? new Blob(entries.map(modelBytes)) : undefined }
-}
-
-// Cockpits, plants and landmarks only. Keep these partial catalogs out of
-// the full fleet cache so a later sculpted selection gets every variant.
-export async function loadBuiltinScenery() {
-  const results = await Promise.all(['scenery', 'world'].map(group => buildGroup(group, true, false)))
-  return results.flatMap(result => result.entries)
-}
-
-/** Returns raw entries for loadRawModelBuffers. Progress reports one 'built'
- * event per group or a 'cache-hit', then 'cache-stored' after a successful write. */
-export async function loadBuiltinSculptedPack({ useWorkers = true, useCache = true, onProgress } = {}) {
-  let db
-  if (useCache && typeof Blob === 'function') {
-    let cached
-    try {
-      db = await openCache()
-      const record = await cacheTransaction(db)
-      if (record) cached = await deserializeSculptedPack(record)
-    } catch { /* Private browsing, missing IndexedDB or corrupt cache. */ }
-    if (cached) {
-      db.close()
-      onProgress?.({ kind: 'cache-hit', count: cached.length })
-      return cached
-    }
-  }
-  try {
-    const results = await Promise.all(groups.map(async group => {
-      const result = await buildGroup(group, useWorkers, !!db)
-      onProgress?.({ kind: 'built', group, count: result.entries.length })
-      return result
-    }))
-    const entries = results.flatMap(result => result.entries)
-    if (db) {
-      const record = serializeSculptedPack(entries, results.map(result => result.blob))
-      cacheTransaction(db, record).then(() => onProgress?.({ kind: 'cache-stored' }),
-        () => onProgress?.({ kind: 'cache-error' }))
-    }
-    return entries
-  } finally {
-    // Closing waits for the outstanding write without delaying the caller.
-    db?.close()
-  }
 }

@@ -19,7 +19,7 @@ const STYLE_NAMES = {
 };
 const RENDER_STYLES = Object.keys(STYLE_NAMES);
 const CORE_STYLES = ['cinema', 'comic'];
-const FLEETS = ['enhanced', 'sculpted', 'stock'];
+const FLEETS = ['enhanced', 'stock'];
 const LIGHTING_PRESETS = ['mission', 'golden', 'sunset', 'midnight'];
 const LIGHTING_LABELS = {
   mission: 'Light: Mission',
@@ -69,15 +69,14 @@ export function createHdController({
   btnLabs,
   btnCamera,
   btnLighting,
-  btnBuiltinPack,
+  btnFleet,
   btnHudStyle,
   btnHdPack,
   inputHdPack,
   initialMode = 'classic',
   initialRenderStyle = 'cinema',
   initialLighting = 'mission',
-  initialBuiltinPack = false,
-  initialFleetMode = initialBuiltinPack ? 'sculpted' : 'enhanced',
+  initialFleetMode = 'enhanced',
   onLog = () => {},
   onStateChange = () => {},
 }) {
@@ -85,7 +84,6 @@ export function createHdController({
   let renderStyle = RENDER_STYLES.includes(initialRenderStyle) ? initialRenderStyle : 'cinema';
   let lightingPreset = LIGHTING_PRESETS.includes(initialLighting) ? initialLighting : 'mission';
   let fleetMode = FLEETS.includes(initialFleetMode) ? initialFleetMode : 'enhanced';
-  let scenery, sculpted, loadingScenery, loadingSculpted;
   let customPackFiles = [];
   let hudStyle = 'hd';
   let splitRatio = 0.5;
@@ -120,18 +118,7 @@ export function createHdController({
   let gamepadStatus = { connected: false, id: '', activeButtons: [] };
   let mpActive = false;
   let mpRttMs = 0;
-  let cutsceneMod = null;
-  let cutsceneWorld = null;
-  let cutscenePack = null;
-  let cutsceneInit = null;
-  let cutsceneDirector = null;
-  let cutsceneKey = '';
   let paused = false;
-  let pausedAtMs = 0;
-  let cutsceneStartWallMs = 0;
-  let cutsceneStartSimMs = null;
-  let cutsceneSimMs = null;
-  let rendererInCutscene = false;
 
   function showToast(title, subtitle = '', durationMs = 1900) {
     toastState = { title, subtitle, expiresAt: performance.now() + durationMs };
@@ -162,7 +149,6 @@ export function createHdController({
     renderStyle,
     lightingPreset,
     fleetMode,
-    builtinPack: fleetMode === 'sculpted',
     hudStyle,
     splitRatio,
     backend: null,
@@ -214,11 +200,10 @@ export function createHdController({
       btnLighting.textContent = LIGHTING_LABELS[lightingPreset];
       btnLighting.classList.toggle('active', lightingPreset !== 'mission');
     }
-    if (btnBuiltinPack) {
-      btnBuiltinPack.hidden = viewMode === 'classic';
-      btnBuiltinPack.textContent = 'Fleet: ' + fleetMode[0].toUpperCase() + fleetMode.slice(1);
-      if (fleetMode === 'sculpted' && !sculpted) btnBuiltinPack.textContent += '…';
-      btnBuiltinPack.classList.toggle('active', fleetMode !== 'stock');
+    if (btnFleet) {
+      btnFleet.hidden = viewMode === 'classic';
+      btnFleet.textContent = 'Fleet: ' + fleetMode[0].toUpperCase() + fleetMode.slice(1);
+      btnFleet.classList.toggle('active', fleetMode !== 'stock');
     }
     if (btnHudStyle) {
       btnHudStyle.hidden = viewMode === 'classic';
@@ -389,7 +374,7 @@ export function createHdController({
         }
         archiveReady = true;
         state.archiveReady = true;
-        if (renderer && !rendererInCutscene) renderer.setAssets(archive, pack);
+        if (renderer) renderer.setAssets(archive, pack);
         if (latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
         onStateChange({ ...state });
       } catch (err) {
@@ -424,7 +409,7 @@ export function createHdController({
         }
         archiveReady = true;
         state.archiveReady = true;
-        if (renderer && !rendererInCutscene) renderer.setAssets(archive, pack);
+        if (renderer) renderer.setAssets(archive, pack);
         if (latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
         onStateChange({ ...state });
       } catch (err) {
@@ -444,7 +429,7 @@ export function createHdController({
         currentWorld = world;
         state.mission = missionPath;
         state.worldLoaded = true;
-        if (renderer && !rendererInCutscene) renderer.setWorld(world);
+        if (renderer) renderer.setWorld(world);
         if (world.terName && !world.terrain && lazyTerrainRows.size) {
           const dir = String(missionPath).replaceAll('\\', '/').replace(/[^/]*$/, '').toLowerCase();
           const terLower = world.terName.toLowerCase();
@@ -463,7 +448,7 @@ export function createHdController({
                   const updated = archive.loadMission(missionPath);
                   if (updated) {
                     currentWorld = updated;
-                    if (renderer && !rendererInCutscene) renderer.setWorld(updated);
+                    if (renderer) renderer.setWorld(updated);
                     onStateChange({ ...state });
                   }
                 }
@@ -481,117 +466,25 @@ export function createHdController({
     }
   }
 
-  function ensureCutsceneAssets() {
-    if (cutsceneMod && cutsceneWorld && cutscenePack) return true;
-    if (!cutsceneInit) {
-      cutsceneInit = (async () => {
-        try {
-          const [dirMod, packMod, fleetMod, worldMod] = await Promise.all([
-            importHd('hd_cutscene_director.mjs'),
-            importHd('hd_pack_loader.mjs'),
-            importHd('hd_builtin_pack.mjs'),
-            importHd('hd_world_pack.mjs'),
-          ]);
-          const basePack = packMod.createRemasterPack();
-          const entries = [
-            ...fleetMod.buildBuiltinPackEntries(),
-            ...worldMod.buildWorldPackEntries(),
-          ].map((item) => ({
-            relPath: item.relPath,
-            file: new File([item.bytes], item.name + '.glb', { type: 'model/gltf-binary' }),
-            size: item.bytes.byteLength,
-          }));
-          await basePack.loadEntries(entries);
-          if (typeof createImageBitmap === 'function') {
-            for (const name of basePack.getStats().modelNames) {
-              for (const batch of basePack.getModelOverride(name)?.batches || []) {
-                const tex = batch.embeddedTexture;
-                if (!tex?.bytes) continue;
-                tex.bitmap = await createImageBitmap(new Blob([tex.bytes], { type: tex.mimeType }));
-                delete tex.bytes;
-              }
-            }
-          }
-          cutsceneMod = dirMod;
-          cutsceneWorld = dirMod.createCutsceneWorld();
-          cutscenePack = dirMod.createCutscenePack(basePack);
-        } catch (err) {
-          onLog(`HD 3D cutscene init warning: ${err}`);
-        }
-      })();
-    }
-    return false;
-  }
-
-  function exitCutsceneRenderer() {
-    if (!rendererInCutscene) return;
-    rendererInCutscene = false;
-    cutsceneDirector = null;
-    cutsceneKey = '';
-    if (renderer) {
-      renderer.setAssets(archive, pack);
-      if (currentWorld) renderer.setWorld(currentWorld);
-    }
-  }
-
   function renderLoop(now) {
     if (destroyed) return;
     rafId = requestAnimationFrame(renderLoop);
     if (!enabled || viewMode === 'classic') {
-      exitCutsceneRenderer();
       return;
     }
 
     const activeSmack = liveActiveSmack || '';
     const showMovie = syncHdMovie(activeSmack);
     if (showMovie) {
-      exitCutsceneRenderer();
       applyVisibility(false, true);
       return;
     }
 
-    // Live real-time 3D WebGPU animated cutscene remake (synced to GOG SMK audio!)
-    if (activeSmack && paused) return;
-    if (activeSmack && renderer && !pausePeek) {
-      if (ensureCutsceneAssets()) {
-        const key = activeSmack.toLowerCase();
-        if (!rendererInCutscene || cutsceneKey !== key) {
-          cutsceneKey = key;
-          cutsceneDirector = cutsceneMod.createCutsceneDirector(activeSmack, { style: renderStyle });
-          if (!rendererInCutscene) {
-            rendererInCutscene = true;
-            renderer.setAssets(null, cutscenePack);
-            renderer.setWorld(cutsceneWorld);
-          }
-        }
-        applyVisibility(true, false);
-        if (renderer.isBusy?.()) return;
-        const rect = stageEl.getBoundingClientRect();
-        const cssW = Math.max(320, Math.round(rect.width || 960));
-        const cssH = Math.max(180, Math.round(rect.height || 540));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        renderer.resize(cssW, cssH, dpr);
-        const elapsedMs = cutsceneSimMs == null
-          ? now - cutsceneStartWallMs : cutsceneSimMs - cutsceneStartSimMs;
-        const tSec = Math.max(0, elapsedMs * 0.001);
-        const shot = cutsceneDirector.sample(tSec);
-        renderer.render(shot.scene, now, { ...shot.options, style: renderStyle === 'comic' ? 'comic' : 'cinema', split: false });
-        const hdStats = renderer.getStats();
-        if (hdHudCanvas) {
-          if (hdHudCanvas.width !== hdStats.width) hdHudCanvas.width = hdStats.width;
-          if (hdHudCanvas.height !== hdStats.height) hdHudCanvas.height = hdStats.height;
-          const ctx = hdHudCanvas.getContext('2d');
-          ctx.clearRect(0, 0, hdHudCanvas.width, hdHudCanvas.height);
-          cutsceneDirector.renderOverlay(ctx, hdHudCanvas.width, hdHudCanvas.height, shot.overlay, tSec);
-        }
-        state.stats = hdStats;
-        onStateChange({ ...state });
-        return;
-      }
+    // Without an external override the original Smacker frames are on the classic canvas.
+    if (activeSmack) {
       applyVisibility(false, false);
       return;
     }
-    exitCutsceneRenderer();
 
     const canShow3d = Boolean(
       renderer && hud && interpolator &&
@@ -636,7 +529,6 @@ export function createHdController({
       split: viewMode === 'split',
       style: renderStyle,
       fleetMode,
-      builtin: fleetMode === 'sculpted' ? sculpted ?? scenery : scenery,
       lightingPreset,
       bloom: true,
       biome: true,
@@ -667,16 +559,11 @@ export function createHdController({
     pausePeek = Boolean(latestScene?.gdiOverlay);
     syncButtons();
     if (viewMode === 'classic') {
-      exitCutsceneRenderer();
       stopHdMovie();
       applyVisibility(false, false);
     } else {
       enabled = true;
       const ok = await ensureInitialized();
-      if (ok) {
-        void ensureBuiltin();
-        if (fleetMode === 'sculpted') void ensureBuiltin(true);
-      }
       if (ok && latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
       if (!rafId) rafId = requestAnimationFrame(renderLoop);
     }
@@ -763,61 +650,24 @@ export function createHdController({
       await pack.loadEntries(customPackFiles);
     }
     state.packStats = pack.getStats();
-    if (renderer && archive && !rendererInCutscene) renderer.setAssets(archive, pack);
+    if (renderer && archive) renderer.setAssets(archive, pack);
     syncButtons();
     onStateChange({ ...state });
     return state.packStats;
-  }
-
-  // A late worker result cannot change the selected mode or replace a
-  // custom asset. Only a sculpted selection starts the full fleet build.
-  function ensureBuiltin(full = false) {
-    async function load() {
-      try {
-        const mod = await importHd('hd_pack_loader.mjs');
-        const entries = await (full ? mod.loadBuiltinSculptedPack() : mod.loadBuiltinScenery());
-        if (destroyed) return;
-        const catalog = mod.createRemasterPack();
-        catalog.loadRawModelBuffers(entries);
-        if (full) sculpted = catalog;
-        else scenery = catalog;
-        syncButtons();
-      } catch (err) {
-        if (full) loadingSculpted = null;
-        else loadingScenery = null;
-        onLog('Built-in HD generation failed: ' + err);
-        if (full && fleetMode === 'sculpted') setFleetMode('enhanced');
-      }
-    }
-    if (full) return loadingSculpted ??= load();
-    return loadingScenery ??= load();
   }
 
   async function setFleetMode(next) {
     if (!FLEETS.includes(next)) return;
     fleetMode = state.fleetMode = next;
-    state.builtinPack = next === 'sculpted';
     try { localStorage.setItem('i76-fleet', next); } catch {}
     showToast('FLEET · ' + (next === 'enhanced' ? 'ENHANCED STOCK' : next.toUpperCase()));
     syncButtons();
     onStateChange({ ...state });
-    if (next === 'sculpted') {
-      await ensureBuiltin(true);
-      return sculpted?.getStats() ?? state.packStats;
-    }
     return state.packStats;
   }
 
   function cycleFleetMode() {
     return setFleetMode(FLEETS[(FLEETS.indexOf(fleetMode) + 1) % FLEETS.length]);
-  }
-
-  function setBuiltinPack(enabled) {
-    return setFleetMode(enabled ? 'sculpted' : 'stock');
-  }
-
-  function toggleBuiltinPack() {
-    return setBuiltinPack(!state.builtinPack);
   }
 
   async function loadPackFiles(fileEntries) {
@@ -834,36 +684,17 @@ export function createHdController({
     if (paused === p) return;
     paused = p;
     if (paused) {
-      pausedAtMs = performance.now();
       if (activeMovieKey) hdMovieEl.pause();
     } else {
-      cutsceneStartWallMs += performance.now() - pausedAtMs;
       if (activeMovieKey && !hdMovieEl.ended) hdMovieEl.play().catch(() => {});
     }
   }
 
-  function setActiveSmack(name, timestampMs, wallMs = performance.now()) {
-    const next = String(name || '');
-    // Anchor before async asset initialization, including media-only yields.
-    const wall = paused ? pausedAtMs : wallMs;
-    if (next !== liveActiveSmack) {
-      cutsceneStartWallMs = wall;
-      cutsceneStartSimMs = null;
-    }
-    cutsceneSimMs = timestampMs;
-    if (timestampMs != null && cutsceneStartSimMs == null) {
-      cutsceneStartSimMs = timestampMs - (wall - cutsceneStartWallMs);
-    }
-    liveActiveSmack = next;
-    if (!liveActiveSmack) {
-      if (activeMovieKey) {
-        stopHdMovie();
-        if (viewMode === 'classic') applyVisibility(false, false);
-      }
-      if (rendererInCutscene) {
-        exitCutsceneRenderer();
-        if (!latestScene?.active3d) applyVisibility(false, false);
-      }
+  function setActiveSmack(name) {
+    liveActiveSmack = String(name || '');
+    if (!liveActiveSmack && activeMovieKey) {
+      stopHdMovie();
+      if (viewMode === 'classic') applyVisibility(false, false);
     }
   }
 
@@ -883,7 +714,7 @@ export function createHdController({
     state.mapPending = state.mapOpen || !scene.active3d ? 0 : Math.max(0, state.mapPending - 1);
     if (!state.mapOpen && latestScene?.mapOpen) atlas?.close();
     latestScene = scene;
-    setActiveSmack(scene.activeSmack, scene.timestampMs, wallMs);
+    setActiveSmack(scene.activeSmack);
     state.active3d = Boolean(scene.active3d);
     if (scene.missionPath) state.mission = scene.missionPath;
     if (scene.entities?.length) {
@@ -997,7 +828,7 @@ export function createHdController({
   if (btnLabs) btnLabs.onclick = () => setLabsEnabled(!state.labsEnabled);
   if (btnCamera) btnCamera.onclick = cycleCameraMode;
   if (btnLighting) btnLighting.onclick = () => cycleLightingPreset();
-  if (btnBuiltinPack) btnBuiltinPack.onclick = () => cycleFleetMode();
+  if (btnFleet) btnFleet.onclick = () => cycleFleetMode();
   if (btnHudStyle) btnHudStyle.onclick = () => cycleHudStyle();
   if (btnHdPack && inputHdPack) {
     btnHdPack.onclick = async () => {
@@ -1045,8 +876,6 @@ export function createHdController({
     cycleLightingPreset,
     setFleetMode,
     cycleFleetMode,
-    setBuiltinPack,
-    toggleBuiltinPack,
     setHudStyle(next) {
       if (!HUD_STYLES.includes(next)) return;
       hudStyle = next;
@@ -1087,8 +916,6 @@ export function createHdController({
       if (rafId) cancelAnimationFrame(rafId);
       stopHdMovie();
       renderer?.destroy();
-      scenery?.clear();
-      sculpted?.clear();
       pack?.clear();
     },
   };

@@ -63,7 +63,7 @@ const logEl = document.querySelector('#log');
 const btnViewMode = document.querySelector('#btn-view-mode');
 const btnRenderStyle = document.querySelector('#btn-hd-style');
 const btnLighting = document.querySelector('#btn-hd-lighting');
-const btnBuiltinPack = document.querySelector('#btn-hd-builtin');
+const btnFleet = document.querySelector('#btn-hd-fleet');
 const btnHudStyle = document.querySelector('#btn-hud-style');
 const btnHdPack = document.querySelector('#btn-hd-pack');
 const inputHdPack = document.querySelector('#input-hd-pack');
@@ -134,7 +134,6 @@ const initialHdMode = urlParams.get('mode') || (urlParams.get('hd') === '1' ? 'h
 const initialRenderStyle = urlParams.get('style') || 'cinema';
 const initialLighting = urlParams.get('light') || 'mission';
 let initialFleetMode = urlParams.get('fleet') || urlParams.get('models');
-if (initialFleetMode === 'builtin') initialFleetMode = 'sculpted';
 try { initialFleetMode ||= localStorage.getItem('i76-fleet'); } catch {}
 
 window.playableState = {
@@ -159,7 +158,7 @@ const hdController = createHdController({
   btnViewMode,
   btnRenderStyle,
   btnLighting,
-  btnBuiltinPack,
+  btnFleet,
   btnHudStyle,
   btnHdPack,
   inputHdPack,
@@ -755,7 +754,7 @@ worker.onmessage = ({ data }) => {
       hdController.onSceneFrame(data.hdScene, nowWall);
       controls.setDrivingLegend(Boolean(data.hdScene.active3d));
     } else if (data.media) {
-      hdController.setActiveSmack(data.media.activeSmack || '', data.nowMs);
+      hdController.setActiveSmack(data.media.activeSmack);
     }
     const st = display.getStats();
     const hdSt = hdController.getState();

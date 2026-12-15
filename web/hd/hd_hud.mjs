@@ -667,7 +667,7 @@ export function createHdHudOverlay(canvas, atlas) {
           c.restore();
         }
       }
-      // Keep physical instruments in the HD portion even when the
+      // Keep the rear-view mirror in the HD portion even when the
       // supplemental HUD is disabled or replaced by Classic corner cards.
       if (scene?.camera?.mode === 0 && (mode === 'split' || hudStyle !== 'hd') &&
           scene.entities?.some(e => e.isPlayerPart && e.isCockpit)) {
@@ -679,7 +679,6 @@ export function createHdHudOverlay(canvas, atlas) {
         }
         drawCockpitOverlay({
           ctx: c, width: w, height: h, scene, mirrorSource, style: hdStats.style,
-          camera: hdStats.lastCamera ?? scene.camera,
         });
         c.restore();
       }
@@ -707,12 +706,12 @@ export function createHdHudOverlay(canvas, atlas) {
         const layout = cockpit && cockpitLayout(W, H, scene);
         if (layout) {
           // World-space target labels and speed streaks can cross any
-          // screen coordinate. Reserve the entire bezel and dice as well.
+          // screen coordinate. Reserve the mirror bezel.
           const r = layout.mirror;
           c.save();
           c.beginPath();
           c.rect(0, 0, W, H);
-          c.rect(r.x, 0, r.width + 46, r.y + r.height + 3);
+          c.rect(r.x, 0, r.width, r.y + r.height + 3);
           c.clip('evenodd');
         }
         if (mode !== 'split' && comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
@@ -740,7 +739,6 @@ export function createHdHudOverlay(canvas, atlas) {
           c.restore();
           drawCockpitOverlay({
             ctx: c, width: W, height: H, scene, mirrorSource, style: hdStats.style, layout,
-            camera: hdStats.lastCamera ?? scene.camera,
           });
         }
         instruments(t, W, H, scene?.camera?.mode === 0);

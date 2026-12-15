@@ -1,4 +1,4 @@
-// F1 camera and Canvas2D instruments. Guest transforms store +X right,
+// F1 rear camera and Canvas2D mirror. Guest transforms store +X right,
 // +Y up, +Z forward, then translation in metres.
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -23,18 +23,6 @@ export function computeMirrorCamera(scene = {}) {
   const origin = root?.slice(9, 12) ?? t.playerPos ?? [0, 0, 0];
   const eye = camera.eye ? Array.from(camera.eye) : Array.from(origin, (v, i) => v + 1.45 * up[i]);
   return { eye, right, up, forward, fovTanHalf: 0.34, mode: 1, usable: true };
-}
-
-export function cockpitTelemetry(t = {}) {
-  // 24 intervals on the sculpted dial, with the centre tick at twelve.
-  const angle = (n) => (Number.isFinite(n) ? (2 * clamp(n, 0, 1) - 1) * 12 * 0.192 : null);
-  return {
-    speedAngle: angle(t.speedMph / 150),
-    rpmAngle: angle(t.rpm / 8400),
-    throttleAngle: angle(Math.abs(t.throttle)),
-    chassisAngle: angle(t.armor?.chassis?.pct),
-    steeringAngle: Number.isFinite(t.steeringNorm) ? clamp(t.steeringNorm, -1, 1) * 1.04 : null,
-  };
 }
 
 export function cockpitLayout(width, height, scene) {
@@ -121,50 +109,7 @@ function mirror(c, rect, scene, source, style) {
   c.fillRect(-118, -110, 32, 220);
   c.fillRect(-80, -110, 6, 220);
   c.restore();
-  for (const side of [-1, 1]) {
-    c.save();
-    c.translate(182 + side * 10, 23 + side * 10);
-    c.fillStyle = '#dbc896';
-    c.fillRect(0, -90, 1.5, 90);
-    c.rotate(0.26 * side);
-    box(c, -10, -10, 20, 20, 4, '#771e1a');
-    box(c, -9, -9, 18, 16, 4, '#ca4334');
-    for (let i = -1; i <= 1; i++) box(c, 4 * i - 1.5, 4 * i - 2, 3, 3, 1.5, '#fff4cb');
-    c.restore();
-  }
   c.restore();
-}
-
-// Project the live pointer endpoints through the same cameraBlock as the
-// mesh. The wheel can fall below the crop, so retain a visible rim cue.
-function needles(c, scene, camera, width, height, state) {
-  const m = scene.entities?.find((e) => e.isPlayerPart && /51dash/i.test(e.asset))?.xform;
-  if (!m || !camera?.eye || !camera.forward) return;
-  function project(x, y) {
-    const d = [0, 1, 2].map((i) => m[9 + i] - camera.eye[i] + m[i] * x + m[3 + i] * y + m[6 + i] * 0.026);
-    const depth = dot(d, camera.forward);
-    if (depth < 0.06) return null;
-    const scale = height / (1.5 * (camera.fovTanHalf || 1) * depth);
-    return [width / 2 + dot(d, camera.right) * scale, height / 2 - dot(d, camera.up) * scale];
-  }
-  for (const [x, radius, angle] of [
-    [-0.606, 0.039, state.speedAngle],
-    [-0.208, 0.039, state.rpmAngle],
-    [-0.685, 0.03, state.throttleAngle],
-    [-0.129, 0.03, state.chassisAngle],
-  ]) {
-    if (angle == null) continue;
-    const point = (r) => project(x + r * Math.sin(angle), 0.105 + r * Math.cos(angle));
-    const a = point(-0.15 * radius),
-      b = point(0.8 * radius);
-    if (!a || !b) continue;
-    c.beginPath();
-    c.moveTo(...a);
-    c.lineTo(...b);
-    c.strokeStyle = '#ff882f';
-    c.lineWidth = Math.max(1.5, 0.085 * Math.hypot(a[0] - b[0], a[1] - b[1]));
-    c.stroke();
-  }
 }
 
 export function drawCockpitOverlay({
@@ -174,34 +119,9 @@ export function drawCockpitOverlay({
   scene,
   mirrorSource,
   style,
-  camera = scene?.camera,
   layout = cockpitLayout(width, height, scene),
 }) {
   if (scene?.camera?.mode !== 0) return;
-  const state = cockpitTelemetry(scene.telemetry);
-  ctx.save();
-  needles(ctx, scene, camera, width, height, state);
-  if (state.steeringAngle != null) {
-    const s = Math.min(width / 1280, height / 720);
-    ctx.save();
-    ctx.translate(width / 2, height + 5 * s);
-    ctx.scale(s, s);
-    for (const [color, thickness] of [
-      ['#1b100a', 14],
-      ['#834329', 10],
-      ['#be8051', 3],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(0, 0, 164, -2.85, -0.29);
-      ctx.lineWidth = thickness;
-      ctx.strokeStyle = color;
-      ctx.stroke();
-    }
-    ctx.rotate(state.steeringAngle);
-    box(ctx, -5, -171, 10, 14, 2, '#ffe598');
-    ctx.restore();
-  }
   mirror(ctx, layout.mirror, scene, mirrorSource, style);
-  ctx.restore();
   return layout;
 }

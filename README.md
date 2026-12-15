@@ -25,8 +25,14 @@ If you already have the unpacked CI site artifact in dist, skip the build.
 - Drive with WASD, Auto-Reverse or a gamepad. Try the F1 cockpit with
   live gauges and rear-view mirror. Press M for the Road Atlas.
 - Switch between classic and HD with F9. Explore WebGPU and WebGL2 rendering,
-  the Runtime-Enhanced Stock fleet, spinning .TMT wheels, .VTF liveries
-  and opt-in 3D Labs experiments.
+  spinning .TMT wheels, .VTF liveries and opt-in 3D Labs experiments.
+- **Fleet: Enhanced** applies Runtime-Enhanced Stock to your original cars,
+  F1 interiors, buildings and signs with smoother geometry and 4× textures.
+  Toggle **Fleet: Stock** to compare the original models under HD lighting.
+- **Load HD Pack** accepts optional Blender models in `models/*.glb`, textures
+  in `textures/*.png` or `*.webp`, and movies in `movies/*.webm` or `*.mp4`.
+  Match the original asset name before the extension. Both fleet modes honor
+  your overrides. Other cutscenes play from your original Smacker files.
 - Play over a WebRTC peer mesh with remote motion smoothing. Direct P2P
   lets you exchange offers and answers manually. Room codes use signaling.
 
