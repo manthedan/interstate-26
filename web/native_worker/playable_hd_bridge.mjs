@@ -22,13 +22,13 @@ const CORE_STYLES = ['cinema', 'comic'];
 const FLEETS = ['enhanced', 'stock'];
 const LIGHTING_PRESETS = ['mission', 'golden', 'sunset', 'midnight'];
 const LIGHTING_LABELS = {
-  mission: 'Light: Mission',
-  golden: 'Light: Golden',
-  sunset: 'Light: Sunset',
-  midnight: 'Light: Midnight',
+  mission: 'Lighting: Mission',
+  golden: 'Lighting: Golden',
+  sunset: 'Lighting: Sunset',
+  midnight: 'Lighting: Midnight',
 };
 const HUD_STYLES = ['hd', 'classic', 'off'];
-const HUD_LABELS = { hd: 'HUD: HD', classic: 'HUD: Classic', off: 'HUD: Clean' };
+const HUD_LABELS = { hd: 'HUD mode: HD', classic: 'HUD mode: Classic', off: 'HUD mode: Clean' };
 
 function needsArchiveFile(relPath) {
   const low = relPath.toLowerCase();
@@ -55,6 +55,40 @@ function needsArchiveFile(relPath) {
 export function canHideSoftwareFrame(hd) {
   return hd.mode === 'hd' && hd.renderingHd && hd.active3d &&
     hd.hudStyle !== 'classic' && !hd.mapOpen && !hd.mapPending && !hd.error;
+}
+
+export function nextRenderer(phase, event) {
+  if (event === 'destroy') return 'destroyed';
+  switch (phase) {
+    case 'idle': return event === 'init' ? 'initializing' : phase;
+    case 'initializing':
+      if (event === 'fail') return 'error';
+      return event === 'ready' ? 'ready' : phase;
+    case 'ready':
+    case 'error':
+    case 'destroyed': return phase;
+    default: throw new Error('Unknown renderer phase ' + phase);
+  }
+}
+
+// The guest owns the surface, independently of the user's view preference.
+// A media-only yield may supersede the last extracted 3D scene.
+export function guestSurface(scene, smack) {
+  if (smack) return 'movie';
+  if (!scene?.active3d) return 'menu';
+  if (scene.gdiOverlay) return 'pause-peek';
+  return scene.mapOpen ? 'map' : 'drive';
+}
+
+export function presentation(surface, mode, ready, atlasReady, override, paused) {
+  switch (surface) {
+    case 'movie': return !override ? 'classic' : paused ? 'movie-paused' : 'movie';
+    case 'menu':
+    case 'pause-peek': return 'classic';
+    case 'map': return ready && mode !== 'classic' && atlasReady ? 'hd-map' : 'classic';
+    case 'drive': return !ready || mode === 'classic' ? 'classic' : mode === 'hd' ? 'hd-3d' : 'hd-split';
+    default: throw new Error('Unknown guest surface ' + surface);
+  }
 }
 
 export function createHdController({
@@ -88,12 +122,11 @@ export function createHdController({
   let hudStyle = 'hd';
   let splitRatio = 0.5;
   let draggingSplit = false;
-  let enabled = false;
-  let initializing = null;
-  let destroyed = false;
+  let phase = 'idle', initialization;
+  let screen = 'classic';
+  const destroyed = () => phase === 'destroyed';
 
   let archive = null;
-  let archiveReady = false;
   let archivePromise = null;
   let pack = null;
   let renderer = null;
@@ -106,13 +139,8 @@ export function createHdController({
   let lazyTerrainRows = new Map();
   let loadingTerrainKeys = new Set();
   let latestScene = null;
-  let lastEyeKey = '';
-  let pausePeek = false;
-  let pausePeekSince = 0;
-  let pausePeekFrames = 0;
-  let pauseResumeMoves = 0;
-  let activeMovieKey = '';
-  let liveActiveSmack = '';
+  let surface = 'menu';
+  let smack = '', movieUrl = '';
   let rafId = 0;
   let toastState = null;
   let gamepadStatus = { connected: false, id: '', activeButtons: [] };
@@ -121,6 +149,7 @@ export function createHdController({
   let paused = false;
 
   function showToast(title, subtitle = '', durationMs = 1900) {
+    if (destroyed()) return;
     toastState = { title, subtitle, expiresAt: performance.now() + durationMs };
   }
 
@@ -143,7 +172,9 @@ export function createHdController({
   } catch {}
 
   const state = {
-    mode: viewMode,
+    get mode() { return viewMode; },
+    get phase() { return phase; },
+    get presentation() { return screen; },
     labsEnabled,
     cameraMode,
     renderStyle,
@@ -152,10 +183,10 @@ export function createHdController({
     hudStyle,
     splitRatio,
     backend: null,
-    active3d: false,
-    mapOpen: false,
+    get active3d() { return surface === 'drive' || surface === 'map' || surface === 'pause-peek'; },
+    get mapOpen() { return surface === 'map'; },
     mapPending: 0,
-    renderingHd: false,
+    get renderingHd() { return screen === 'hd-3d' || screen === 'hd-split' || screen === 'hd-map'; },
     mission: '',
     worldLoaded: false,
     archiveReady: false,
@@ -217,51 +248,53 @@ export function createHdController({
     }
   }
 
-  function applyVisibility(showHd3d, showHdMovie) {
-    const useWide = showHd3d && viewMode === 'hd';
-    stageEl?.classList.toggle('hd-active', useWide);
-    if (hdCanvas) hdCanvas.hidden = !showHd3d;
-    if (hdHudCanvas) hdHudCanvas.hidden = !showHd3d;
-    if (classicCanvas) classicCanvas.hidden = showHd3d || showHdMovie;
-    if (hdMovieEl) hdMovieEl.hidden = !showHdMovie;
-    state.renderingHd = showHd3d;
-  }
-
-  function stopHdMovie() {
-    if (!hdMovieEl) return;
-    if (activeMovieKey) {
+  function present() {
+    // Custom movies also override Classic. A missing override always shows
+    // the stock Smacker frame, even when the last scene was a 3D frame.
+    const url = smack && hdMovieEl && pack?.getMovieOverrideUrl(smack) || '';
+    const next = presentation(surface, viewMode,
+      phase === 'ready' && renderer && hud && state.archiveReady,
+      hudStyle !== 'classic' && currentWorld && loadedMissionPath === latestScene?.missionPath,
+      url, paused);
+    if (next === screen && url === movieUrl && next !== 'hd-map') return;
+    if (movieUrl && !url) {
       hdMovieEl.pause();
       hdMovieEl.removeAttribute('src');
       hdMovieEl.load();
-      activeMovieKey = '';
+    } else if (url) {
+      if (movieUrl !== url) {
+        hdMovieEl.src = url;
+        hdMovieEl.currentTime = 0;
+      }
+      if (next === 'movie-paused') hdMovieEl.pause();
+      else if (!hdMovieEl.ended) hdMovieEl.play().catch(() => {});
     }
-    hdMovieEl.hidden = true;
-  }
-
-  function syncHdMovie(activeSmack) {
-    if (!hdMovieEl || !pack || !activeSmack) {
-      stopHdMovie();
-      return false;
+    movieUrl = url;
+    screen = next;
+    if (viewMode !== 'split' || !state.renderingHd) draggingSplit = false;
+    stageEl?.classList.toggle('hd-active', state.renderingHd && viewMode === 'hd');
+    if (hdCanvas) hdCanvas.hidden = !state.renderingHd;
+    if (hdHudCanvas) hdHudCanvas.hidden = !state.renderingHd;
+    const hadClassicFocus = classicCanvas && globalThis.document?.activeElement === classicCanvas;
+    if (classicCanvas) classicCanvas.hidden = screen !== 'classic';
+    if (hadClassicFocus && classicCanvas.hidden && stageEl) {
+      if (!stageEl.hasAttribute?.('tabindex')) stageEl.tabIndex = -1;
+      stageEl.focus?.({ preventScroll: true });
     }
-    const url = pack.getMovieOverrideUrl(activeSmack);
-    if (!url) {
-      stopHdMovie();
-      return false;
-    }
-    const key = activeSmack.toLowerCase();
-    if (activeMovieKey !== key) {
-      activeMovieKey = key;
-      hdMovieEl.src = url;
-      hdMovieEl.currentTime = 0;
-      if (!paused) hdMovieEl.play().catch(() => {});
-    }
-    return true;
+    if (hdMovieEl) hdMovieEl.hidden = !url;
   }
 
   async function ensureInitialized() {
-    if (renderer && hud && interpolator && pack) return true;
-    if (initializing) return initializing;
-    initializing = (async () => {
+    switch (phase) {
+      case 'ready': return true;
+      case 'initializing': return initialization;
+      case 'error':
+      case 'destroyed': return false;
+      case 'idle': break;
+      default: throw new Error('Unknown renderer phase ' + phase);
+    }
+    phase = nextRenderer(phase, 'init');
+    initialization = (async () => {
       try {
         const [assetsMod, extractMod, smoothMod, packMod, rendMod, hudMod, mapMod] = await Promise.all([
           importHd('i76_assets.mjs'),
@@ -272,6 +305,7 @@ export function createHdController({
           importHd('hd_hud.mjs'),
           importHd('hd_map.mjs'),
         ]);
+        if (destroyed()) return false;
         if (!archive) archive = assetsMod.createAssetArchive();
         if (!pack) pack = packMod.createRemasterPack();
         if (!interpolator) {
@@ -282,7 +316,12 @@ export function createHdController({
           interpolator.setMultiplayer?.(mpActive, mpRttMs);
         }
         if (!renderer && hdCanvas) {
-          renderer = await rendMod.createHdRenderer(hdCanvas, { preferWebGpu: true });
+          const created = await rendMod.createHdRenderer(hdCanvas, { preferWebGpu: true });
+          if (destroyed()) {
+            created.destroy();
+            return false;
+          }
+          renderer = created;
           renderer.setCameraMode?.(state.cameraMode);
           renderer.setAssets(archive, pack);
           if (currentWorld) renderer.setWorld(currentWorld);
@@ -295,16 +334,19 @@ export function createHdController({
           atlas = mapMod.createRoadAtlas(path => archive.getBytes(path));
           hud = hudMod.createHdHudOverlay(hdHudCanvas, atlas);
         }
+        phase = nextRenderer(phase, 'ready');
         onStateChange({ ...state });
         return true;
       } catch (err) {
+        if (destroyed()) return false;
+        phase = nextRenderer(phase, 'fail');
         state.error = String(err?.message || err);
         onLog(`HD Remaster init failed: ${state.error}`);
         onStateChange({ ...state });
         return false;
       }
     })();
-    return initializing;
+    return initialization;
   }
 
   async function readUrlCached(url, cacheKey) {
@@ -331,13 +373,14 @@ export function createHdController({
   }
 
   async function populateFromLocalPackage(pkg) {
-    if (archivePromise) return archivePromise;
+    if (destroyed() || archivePromise) return archivePromise;
     archivePromise = (async () => {
       try {
         const [assetsMod, packMod] = await Promise.all([
           importHd('i76_assets.mjs'),
           importHd('hd_pack_loader.mjs'),
         ]);
+        if (destroyed()) return false;
         if (!archive) archive = assetsMod.createAssetArchive();
         if (!pack) pack = packMod.createRemasterPack();
         lazyTerrainRows = new Map();
@@ -360,6 +403,7 @@ export function createHdController({
           } else {
             bytes = new Uint8Array(await row.file.arrayBuffer());
           }
+          if (destroyed()) return;
           if (row.path.toLowerCase().endsWith('.zfs')) {
             archive.addZfs(row.path, bytes);
           } else {
@@ -369,10 +413,10 @@ export function createHdController({
         if (pkg.remasterFiles?.length) {
           customPackFiles = Array.from(pkg.remasterFiles);
           await pack.loadEntries(customPackFiles);
+          if (destroyed()) return pack.clear();
           state.packStats = pack.getStats();
           syncButtons();
         }
-        archiveReady = true;
         state.archiveReady = true;
         if (renderer) renderer.setAssets(archive, pack);
         if (latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
@@ -385,13 +429,14 @@ export function createHdController({
   }
 
   async function populateFromServerMeta(meta) {
-    if (archivePromise) return archivePromise;
+    if (destroyed() || archivePromise) return archivePromise;
     archivePromise = (async () => {
       try {
         const [assetsMod, packMod] = await Promise.all([
           importHd('i76_assets.mjs'),
           importHd('hd_pack_loader.mjs'),
         ]);
+        if (destroyed()) return false;
         if (!archive) archive = assetsMod.createAssetArchive();
         if (!pack) pack = packMod.createRemasterPack();
         const assets = meta?.assets || [];
@@ -401,13 +446,13 @@ export function createHdController({
           const res = await fetch(url);
           if (!res.ok) continue;
           const bytes = new Uint8Array(await res.arrayBuffer());
+          if (destroyed()) return;
           if (row.path.toLowerCase().endsWith('.zfs')) {
             archive.addZfs(row.path, bytes);
           } else {
             archive.addLoose(row.path, bytes);
           }
         }
-        archiveReady = true;
         state.archiveReady = true;
         if (renderer) renderer.setAssets(archive, pack);
         if (latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
@@ -420,7 +465,7 @@ export function createHdController({
   }
 
   function ensureMissionLoaded(missionPath) {
-    if (!archiveReady || !archive || !missionPath) return;
+    if (!state.archiveReady || !archive || !missionPath) return;
     if (missionPath === loadedMissionPath && currentWorld) return;
     try {
       const world = archive.loadMission(missionPath);
@@ -442,7 +487,7 @@ export function createHdController({
                 const bytes = row.url
                   ? await readUrlCached(row.url, row.cacheKey)
                   : new Uint8Array(await row.file.arrayBuffer());
-                if (!bytes || destroyed) return;
+                if (!bytes || destroyed()) return;
                 archive.addLoose(row.path, bytes);
                 if (loadedMissionPath === missionPath) {
                   const updated = archive.loadMission(missionPath);
@@ -467,45 +512,14 @@ export function createHdController({
   }
 
   function renderLoop(now) {
-    if (destroyed) return;
+    if (destroyed()) return;
     rafId = requestAnimationFrame(renderLoop);
-    if (!enabled || viewMode === 'classic') {
-      return;
-    }
-
-    const activeSmack = liveActiveSmack || '';
-    const showMovie = syncHdMovie(activeSmack);
-    if (showMovie) {
-      applyVisibility(false, true);
-      return;
-    }
-
-    // Without an external override the original Smacker frames are on the classic canvas.
-    if (activeSmack) {
-      applyVisibility(false, false);
-      return;
-    }
-
-    const canShow3d = Boolean(
-      renderer && hud && interpolator &&
-      latestScene?.active3d &&
-      !pausePeek &&
-      archiveReady
-    );
-    if (!canShow3d) {
-      applyVisibility(false, false);
-      return;
-    }
-
-    if (latestScene.missionPath && latestScene.missionPath !== loadedMissionPath) {
+    if (viewMode === 'classic') return;
+    if (latestScene?.missionPath && latestScene.missionPath !== loadedMissionPath) {
       ensureMissionLoaded(latestScene.missionPath);
     }
-
-    if (state.mapOpen && (hudStyle === 'classic' || !currentWorld || loadedMissionPath !== latestScene.missionPath)) {
-      applyVisibility(false, false);
-      return;
-    }
-    applyVisibility(true, false);
+    present();
+    if (!state.renderingHd) return;
     if (!state.mapOpen && renderer.isBusy?.()) return;
     const rect = stageEl.getBoundingClientRect();
     const cssW = Math.max(320, Math.round(rect.width || 960));
@@ -553,19 +567,16 @@ export function createHdController({
   }
 
   async function setViewMode(nextMode) {
-    if (!VIEW_MODES.includes(nextMode)) return;
+    if (destroyed() || !VIEW_MODES.includes(nextMode)) return;
     viewMode = nextMode;
-    state.mode = viewMode;
-    pausePeek = Boolean(latestScene?.gdiOverlay);
+    draggingSplit = false;
     syncButtons();
-    if (viewMode === 'classic') {
-      stopHdMovie();
-      applyVisibility(false, false);
-    } else {
-      enabled = true;
+    present();
+    if (viewMode !== 'classic') {
       const ok = await ensureInitialized();
+      if (destroyed() || viewMode !== nextMode) return;
       if (ok && latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
-      if (!rafId) rafId = requestAnimationFrame(renderLoop);
+      if (ok && !rafId) rafId = requestAnimationFrame(renderLoop);
     }
     onStateChange({ ...state });
   }
@@ -576,7 +587,7 @@ export function createHdController({
   }
 
   function setRenderStyle(next) {
-    if (!RENDER_STYLES.includes(next)) return;
+    if (destroyed() || !RENDER_STYLES.includes(next)) return;
     if (state.backend === 'webgl2' && !CORE_STYLES.includes(next)) {
       showToast('STYLE · WEBGPU REQUIRED');
       return;
@@ -594,6 +605,7 @@ export function createHdController({
   }
 
   function setLabsEnabled(enabled) {
+    if (destroyed()) return;
     state.labsEnabled = Boolean(enabled);
     try { localStorage.setItem('i76-labs', String(state.labsEnabled)); } catch {}
     if (!state.labsEnabled && !CORE_STYLES.includes(renderStyle)) return setRenderStyle('cinema');
@@ -602,6 +614,7 @@ export function createHdController({
   }
 
   function setCameraMode(mode) {
+    if (destroyed()) return;
     if (mode !== 'modern' && mode !== 'classic') return;
     state.cameraMode = mode;
     try { localStorage.setItem('i76-camera', mode); } catch {}
@@ -615,7 +628,7 @@ export function createHdController({
   }
 
   function setLightingPreset(next) {
-    if (!LIGHTING_PRESETS.includes(next)) return;
+    if (destroyed() || !LIGHTING_PRESETS.includes(next)) return;
     lightingPreset = next;
     state.lightingPreset = lightingPreset;
     const sub = {
@@ -635,29 +648,41 @@ export function createHdController({
   }
 
   function cycleHudStyle() {
+    if (destroyed()) return;
     const idx = HUD_STYLES.indexOf(hudStyle);
-    hudStyle = HUD_STYLES[(idx + 1) % HUD_STYLES.length];
+    setHudStyle(HUD_STYLES[(idx + 1) % HUD_STYLES.length]);
+  }
+
+  function setHudStyle(next) {
+    if (destroyed() || !HUD_STYLES.includes(next)) return;
+    hudStyle = next;
     state.hudStyle = hudStyle;
+    present();
     syncButtons();
     onStateChange({ ...state });
   }
 
   async function rebuildActivePack() {
     await ensureInitialized();
-    if (!pack) return state.packStats;
+    if (destroyed() || !pack) return state.packStats;
     pack.clear();
     if (customPackFiles.length) {
       await pack.loadEntries(customPackFiles);
+      if (destroyed()) {
+        pack.clear();
+        return state.packStats;
+      }
     }
     state.packStats = pack.getStats();
     if (renderer && archive) renderer.setAssets(archive, pack);
+    present();
     syncButtons();
     onStateChange({ ...state });
     return state.packStats;
   }
 
   async function setFleetMode(next) {
-    if (!FLEETS.includes(next)) return;
+    if (destroyed() || !FLEETS.includes(next)) return;
     fleetMode = state.fleetMode = next;
     try { localStorage.setItem('i76-fleet', next); } catch {}
     showToast('FLEET · ' + (next === 'enhanced' ? 'ENHANCED STOCK' : next.toUpperCase()));
@@ -672,7 +697,7 @@ export function createHdController({
 
   async function loadPackFiles(fileEntries) {
     await ensureInitialized();
-    if (!pack) return state.packStats;
+    if (destroyed() || !pack) return state.packStats;
     customPackFiles = Array.from(fileEntries || []);
     const stats = await rebuildActivePack();
     const total = stats.models + stats.textures + stats.movies;
@@ -681,41 +706,37 @@ export function createHdController({
   }
 
   function setPaused(p) {
-    if (paused === p) return;
+    if (destroyed() || paused === p) return;
     paused = p;
-    if (paused) {
-      if (activeMovieKey) hdMovieEl.pause();
-    } else {
-      if (activeMovieKey && !hdMovieEl.ended) hdMovieEl.play().catch(() => {});
-    }
+    present();
+    onStateChange({ ...state });
   }
 
   function setActiveSmack(name) {
-    liveActiveSmack = String(name || '');
-    if (!liveActiveSmack && activeMovieKey) {
-      stopHdMovie();
-      if (viewMode === 'classic') applyVisibility(false, false);
-    }
+    if (destroyed() || smack === (name || '')) return;
+    updateSurface(name);
+    onStateChange({ ...state });
+  }
+
+  function updateSurface(name) {
+    smack = String(name || '');
+    surface = guestSurface(latestScene, smack);
+    present();
   }
 
   function onSceneFrame(scene, wallMs) {
-    if (!scene) return;
+    if (destroyed() || !scene) return;
     if (scene.missionGen && scene.missionGen !== lastMissionGen) {
       lastMissionGen = scene.missionGen;
       atlas?.reset();
       state.mapPending = 0;
-      pausePeek = false;
-      pausePeekFrames = 0;
-      pauseResumeMoves = 0;
-      lastEyeKey = '';
       interpolator?.reset?.();
     }
-    state.mapOpen = Boolean(scene.active3d && !scene.gdiOverlay && !scene.activeSmack && scene.mapOpen);
-    state.mapPending = state.mapOpen || !scene.active3d ? 0 : Math.max(0, state.mapPending - 1);
-    if (!state.mapOpen && latestScene?.mapOpen) atlas?.close();
+    const wasMap = state.mapOpen;
     latestScene = scene;
-    setActiveSmack(scene.activeSmack);
-    state.active3d = Boolean(scene.active3d);
+    updateSurface(scene.activeSmack);
+    state.mapPending = surface === 'drive' ? Math.max(0, state.mapPending - 1) : 0;
+    if (wasMap && !state.mapOpen) atlas?.close();
     if (scene.missionPath) state.mission = scene.missionPath;
     if (scene.entities?.length) {
       const unique = new Set();
@@ -726,31 +747,9 @@ export function createHdController({
     } else {
       state.activeAssets = [];
     }
-    // Show the classic 640x480 canvas automatically whenever the game draws a Win32 GDI
-    // overlay (Spanner's Cafe pause receipt, Options, Graphic/Audio dialogs, debrief)
-    // and snap right back to HD 3D on the first pure 3D frame after Resume.
-    if (scene.active3d) {
-      if (scene.gdiOverlay !== undefined) {
-        pausePeek = Boolean(scene.gdiOverlay);
-        if (pausePeek) applyVisibility(false, false);
-      }
-      lastEyeKey = scene.camera?.eye ? scene.camera.eye.map((v) => v.toFixed(3)).join(',') : '';
-    } else {
-      pausePeek = false;
-      pausePeekFrames = 0;
-      pauseResumeMoves = 0;
-      lastEyeKey = '';
-    }
     if (interpolator) interpolator.push(scene, wallMs);
-    if (archiveReady && scene.missionPath && scene.missionPath !== loadedMissionPath) {
+    if (state.archiveReady && scene.missionPath && scene.missionPath !== loadedMissionPath) {
       ensureMissionLoaded(scene.missionPath);
-    }
-    // Check HD cutscene override even in Classic mode if user loaded a movie override!
-    if (scene.activeSmack && pack?.getMovieOverrideUrl(scene.activeSmack)) {
-      if (syncHdMovie(scene.activeSmack)) applyVisibility(false, true);
-    } else if (activeMovieKey) {
-      stopHdMovie();
-      if (viewMode === 'classic') applyVisibility(false, false);
     }
     onStateChange({ ...state });
   }
@@ -806,7 +805,7 @@ export function createHdController({
   // map present so an immediate switch to Classic/Split has a valid image.
   // Only the guest surface decides whether the atlas is actually open.
   function primeMap(e) {
-    if (e.repeat || !state.active3d || state.mapOpen || pausePeek) return;
+    if (e.repeat || surface !== 'drive') return;
     if (e.code === 'KeyM' || e.code === window.playableState?.controls?.bindings?.map) state.mapPending = 4;
   }
   function zoomMap(e) {
@@ -876,18 +875,14 @@ export function createHdController({
     cycleLightingPreset,
     setFleetMode,
     cycleFleetMode,
-    setHudStyle(next) {
-      if (!HUD_STYLES.includes(next)) return;
-      hudStyle = next;
-      state.hudStyle = hudStyle;
-      syncButtons();
-      onStateChange({ ...state });
-    },
+    setHudStyle,
     setSplitRatio(r) {
+      if (destroyed()) return;
       splitRatio = Math.max(0.05, Math.min(0.95, Number(r) || 0.5));
       state.splitRatio = splitRatio;
     },
     setGamepadStatus(st) {
+      if (destroyed()) return;
       const prev = gamepadStatus.connected;
       gamepadStatus = st || { connected: false, id: '', activeButtons: [] };
       if (gamepadStatus.connected && !prev) {
@@ -897,6 +892,7 @@ export function createHdController({
       }
     },
     setMultiplayer(active, rttMs = 0) {
+      if (destroyed()) return;
       mpActive = Boolean(active);
       mpRttMs = Math.max(0, Number(rttMs) || 0);
       interpolator?.setMultiplayer?.(mpActive, mpRttMs);
@@ -905,16 +901,22 @@ export function createHdController({
       return interpolator?.getStats?.() || null;
     },
     showToast,
-    isPausePeek: () => pausePeek,
+    confirmInput: text => hud?.confirmInput(text),
+    isPausePeek: () => surface === 'pause-peek',
+    cancelSplitDrag() { draggingSplit = false; },
     getLatestScene: () => latestScene,
     loadPackFiles,
     getState: () => ({ ...state }),
     destroy() {
-      destroyed = true;
+      if (destroyed()) return;
+      phase = nextRenderer(phase, 'destroy');
+      surface = 'menu';
+      state.mapPending = 0;
+      smack = '';
+      present();
       if (typeof window !== 'undefined') window.removeEventListener('keydown', primeMap);
       hdHudCanvas?.removeEventListener('wheel', zoomMap);
       if (rafId) cancelAnimationFrame(rafId);
-      stopHdMovie();
       renderer?.destroy();
       pack?.clear();
     },

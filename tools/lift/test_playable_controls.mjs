@@ -97,15 +97,16 @@ const shift = ['+Tab', '-Tab'];
   key('KeyS', true);
   tick(100, 'D', 50, ['-Numpad8', '+Numpad2']);
   tick(300, 'D', 2.51);
-  tick(320, 'D', 2.5, ['-Numpad2', ...shift]);
+  tick(320, 'D', 2.5);
+  tick(321, 'D', 1.5, ['-Numpad2', ...shift]);
   tick(340, 'D', 0);
   tick(360, 'R', 0, ['+Numpad8']);
   tick(600, 'R', 15);
   key('KeyS', false);
   key('KeyW', true);
   tick(620, 'R', 15, ['-Numpad8', '+Numpad2']);
-  tick(669, 'R', 0, ['-Numpad2']);
-  tick(670, 'R', 0, shift);
+  tick(669, 'R', 0, ['-Numpad2', ...shift]);
+  tick(670, 'R', 0);
   tick(690, 'D', 0, ['+Numpad8']);
   tick(710, '2', 12);
   tick(750, '1', 18);
@@ -150,6 +151,44 @@ const shift = ['+Tab', '-Tab'];
   tick(80, 'R', 0, ['+Numpad8']);
   key('pad:Numpad2', false);
   tick(100, 'R', 10, ['-Numpad8']);
+}
+{
+  const { key, tick } = fixture();
+  key('KeyS', true);
+  tick(0, 'D', 2.6, ['+Numpad2']);
+  tick(50, 'D', 2.1);
+  tick(100, 'D', 1.9);
+  tick(150, 'D', 2.2);
+  key('KeyS', false, 151);
+  key('KeyW', true, 152);
+  key('KeyW', false, 161);
+  tick(200, 'D', 2, ['-Numpad2', '+Numpad8']);
+  tick(250, 'D', 2, ['-Numpad8']);
+}
+{
+  const { key, tick } = fixture();
+  key('KeyS', true);
+  tick(0, 'D', 1.4, ['+Numpad2']);
+  tick(50, 'D', 1.6);
+  tick(100, 'D', 1.5, ['-Numpad2', ...shift]);
+  key('KeyS', false, 105);
+  key('KeyW', true, 110);
+  key('KeyW', false, 120);
+  tick(150, 'D', 0);
+  tick(200, 'R', 0, shift);
+  tick(250, 'N', 0);
+  tick(300, 'D', 0, ['+Numpad8']);
+  tick(350, 'D', 0, ['-Numpad8']);
+}
+// Manual Tab followed immediately by W at rest in Reverse must not send a second auto-Tab.
+{
+  const { key, tick } = fixture();
+  assert.equal(key('Tab', true, 0), false);
+  assert.equal(key('Tab', false, 15), false);
+  assert.equal(key('KeyW', true, 20), true);
+  tick(50, 'R', 0, []);
+  tick(100, 'D', 0, ['+Numpad8']);
+  tick(150, 'D', 8, []);
 }
 for (const code of ['KeyW', 'KeyS']) {
   const pedal = resolve(code).targetCode;

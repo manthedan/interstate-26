@@ -11,6 +11,32 @@ const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function createHdHudOverlay(canvas, atlas) {
   const c = canvas.getContext('2d');
+  const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let anchors, shift, rack, lastGear;
+  // Paint directly into the existing overlay even when the GPU is busy.
+  // These acknowledge input only. Selection and gear still come from telemetry.
+  function badge({ text, repeat }, x, y) {
+    c.fillStyle = repeat ? cream : '#99f4ed';
+    c.fillRect(x - 39, y - 11, 78, 22);
+    label(text, x, y + 1, dark, 15);
+  }
+  function confirmInput(text) {
+    if (!anchors || canvas.hidden) return;
+    const { s, W, H, top } = anchors;
+    const now = performance.now(), until = now + 185;
+    const gear = text === 'SHIFT';
+    const previous = gear ? shift : rack;
+    const repeat = previous?.text === text && previous.until > now && !previous.repeat;
+    if (gear) shift = { text, until, repeat };
+    else rack = { text, until, repeat };
+    c.save();
+    c.scale(s, s);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    if (gear) badge(shift, W / 2 + 167, H - 32);
+    else if (top < H) badge(rack, W - 337, H - 36);
+    c.restore();
+  }
   function arc(x, y, r, start, end, color, width = 1) {
     c.beginPath();
     c.arc(x, y, r, start, end);
@@ -541,7 +567,9 @@ export function createHdHudOverlay(canvas, atlas) {
     if (hit?.until > now) {
       c.save();
       c.translate(w / 2, h / 2);
-      c.globalAlpha = clamp((hit.until - now) / 170);
+      const pulse = motion?.matches ? 0 : clamp((hit.until - now - 305) / 95);
+      c.globalAlpha = motion?.matches ? 1 : clamp((hit.until - now) / 170);
+      if (pulse) arc(0, 0, 22 + 4 * pulse, 0, tau, '#fff5ce99', 2 * pulse);
       for (const a of [-1, 1]) for (const b of [-1, 1]) {
         line(a * 6, b * 6, a * 16, b * 16, dark, 5);
         line(a * 6, b * 6, a * 16, b * 16, '#fff5ce', 2.5);
@@ -552,7 +580,7 @@ export function createHdHudOverlay(canvas, atlas) {
     }
     if (destroyedUntil > now) {
       panel(w / 2 - 132, h * 0.23, 264, 37);
-      label('TARGET DESTROYED', w / 2, h * 0.23 + 19, amber, 21);
+      label('TARGET DESTROYED', w / 2, h * 0.23 + 19, !motion?.matches && destroyedUntil - now > 1330 ? cream : amber, 21);
     }
   }
 
@@ -609,6 +637,7 @@ export function createHdHudOverlay(canvas, atlas) {
     c.restore();
   }
   return {
+    confirmInput,
     render({
       width: w,
       height: h,
@@ -625,6 +654,7 @@ export function createHdHudOverlay(canvas, atlas) {
       toast,
       gamepad,
     }) {
+      anchors = null;
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
       c.clearRect(0, 0, w, h);
@@ -714,11 +744,13 @@ export function createHdHudOverlay(canvas, atlas) {
           c.rect(r.x, 0, r.width, r.y + r.height + 3);
           c.clip('evenodd');
         }
-        if (mode !== 'split' && comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
+        const reduced = motion?.matches;
+        if (!reduced && mode !== 'split' && comic && t.speedMph >= 65) speedLines(W, H, t.speedMph, now);
         const target = displayTarget(scene, getVehicleName);
         const left = mode === 'split' ? x / s : 0;
         if (W - left >= 300) {
           const rackTop = weaponRack(t, scene?.equipment, W, H);
+          anchors = { s, W, H, top: rackTop };
           c.save();
           c.beginPath();
           c.rect(left, 0, W - left, H);
@@ -728,9 +760,9 @@ export function createHdHudOverlay(canvas, atlas) {
           c.restore();
         }
         if (mode !== 'split' && hudStyle === 'hd') {
-          radar(t, now);
+          radar(t, reduced ? 0 : now);
           lockCard(target);
-          damage(t, W, now);
+          damage(t, W, reduced ? 0 : now);
           drum(t.headingDeg || 0, H);
           status(W, hdStats, packStats, gamepad, layout?.badges);
           banner(toast, W, layout?.toast);
@@ -742,6 +774,11 @@ export function createHdHudOverlay(canvas, atlas) {
           });
         }
         instruments(t, W, H, scene?.camera?.mode === 0);
+        if (lastGear && t.gear && lastGear !== t.gear)
+          shift = { text: 'GEAR ' + t.gear, until: now + 250 };
+        lastGear = t.gear;
+        if (shift?.until > now) badge(shift, W / 2 + 167, H - 32);
+        if (rack?.until > now && anchors?.top < H) badge(rack, W - 337, H - 36);
         // An authored cockpit sight replaces the resting reticle. Keep
         // the outward kick visible around that sight during a burst.
         if (
@@ -750,7 +787,7 @@ export function createHdHudOverlay(canvas, atlas) {
         ) {
           c.save();
           c.translate(W / 2, H / 2);
-          const kick = t.firing ? 6 + 2 * Math.sin(now * 0.04) : 0;
+          const kick = t.firing && !reduced ? 6 + 2 * Math.sin(now * 0.04) : 0;
           if (kick) {
             c.shadowColor = amber;
             c.shadowBlur = 10 * s;
@@ -758,7 +795,7 @@ export function createHdHudOverlay(canvas, atlas) {
           }
           for (let i = 0; i < 4; i++) {
             c.rotate(pi / 2);
-            line(8 + kick, 0, 19 + kick, 0, kick ? amber : '#ffedbfce', kick ? 2.5 : 1.6);
+            line(8 + kick, 0, 19 + kick, 0, t.firing ? amber : '#ffedbfce', kick ? 2.5 : 1.6);
           }
           disc(0, 0, 1.6 + kick / 6, amber);
           c.restore();

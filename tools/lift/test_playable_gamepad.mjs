@@ -252,3 +252,25 @@ test('status, toast formats, split divider and HUD off', () => {
   assert.equal(draw({ ...options, hudStyle: 'off' })('fillText').length, 0);
   assert.equal(draw({ mode: 'split', hudStyle: 'classic' })('drawImage').length, 2);
 });
+
+test('precision steering and trigger / shoulder hysteresis retain clean edges', t => {
+  const { pad, poll, keys, held } = fixture(t);
+  pad.axes[0] = 0.385; // 25% after deadband, eased to 15.625% duty
+  pad.buttons[7].value = 0.2;
+  pad.buttons[5].value = 0.56;
+  poll(0);
+  assert.deepEqual(held, new Set(['Numpad6','Numpad8','Space']));
+  pad.buttons[7].value = 0.15;
+  pad.buttons[5].value = 0.45;
+  poll(4);
+  assert.equal(keys.length, 3);
+  poll(20);
+  assert.deepEqual(held, new Set(['Space']));
+  pad.buttons[5].value = 0.39;
+  pad.buttons[7].value = 0.12;
+  poll(21);
+  pad.buttons[5].value = 0.51;
+  pad.buttons[7].value = 0.16;
+  poll(22);
+  assert.equal(held.size, 0);
+});

@@ -4,6 +4,9 @@
 //   - 'start': legacy pre-built playable.mjs + local /assets/ server mode
 import { createOverlayStore, hydrateToEmscriptenFS } from './playable_idb.mjs';
 import { createAudioProducer, createAudioPump } from './playable_audio.mjs';
+import { nextSession } from './playable_session.mjs';
+
+let session = 'idle';
 
 // SharedArrayBuffer input mailbox layout (4096 bytes):
 //   Int32[0] = state (0=idle, 1=worker_waiting, 2=host_ready)
@@ -314,6 +317,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
     mod.ccall('playable_add_tombstone', null, ['string'], [rel]);
   }
   drainInboundNet(1);
+  session = nextSession(session, 'ready');
   self.postMessage({ kind: 'ready', recomp: recompInfo || null });
   stepStart = performance.now();
   const rc = mod._playable_run();
@@ -744,6 +748,10 @@ async function startLocalRecompMode(data) {
 
 self.onmessage = async ({ data }) => {
   if (data?.kind !== 'start' && data?.kind !== 'start-local') return;
+  // Ignore duplicate starts even while the first start is awaiting I/O.
+  const next = nextSession(session, 'start');
+  if (next === session) return;
+  session = next;
   try {
     if (!crossOriginIsolated) throw new Error('COOP/COEP crossOriginIsolated required');
     if (data.kind === 'start-local') {
@@ -753,5 +761,7 @@ self.onmessage = async ({ data }) => {
     }
   } catch (error) {
     self.postMessage({ kind: 'error', message: String(error?.stack || error) });
+  } finally {
+    session = nextSession(session, 'end');
   }
 };

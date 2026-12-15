@@ -26,6 +26,7 @@ const random = Math.random;
 const spread = (s) => (random() * 2 - 1) * s;
 
 export function createVfx() {
+  const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const capacity = 1536;
   const vertices = new Float32Array(capacity * 72);
   const tracers = [];
@@ -354,6 +355,8 @@ export function createVfx() {
     cards.clear();
     const { telemetry: t, camera, entities, vehicleRoots } = scene;
     damageEffects(t, vehicleRoots, terrain);
+    if (combat.destroyed || combat.hit?.locked)
+      kick = Math.max(kick, combat.destroyed ? 0.5 : 0.25);
     wreckEffects(vehicleRoots, t, terrain);
     hasTireEvents = Array.isArray(tireEvents);
     const playerRoot = vehicleRoots?.find((r) => r.isPlayer)?.xform || null;
@@ -500,6 +503,10 @@ export function createVfx() {
     return light;
   }
   function view(camera, split) {
+    if (motion?.matches) {
+      shake = kick = widen = 0;
+      return camera;
+    }
     if (split) return camera;
     if (!kick && !shake && !widen) return camera;
     const pitch = 0.003 * kick + 0.009 * shake * Math.cos(time * 63);

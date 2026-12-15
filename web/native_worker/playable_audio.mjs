@@ -59,13 +59,28 @@ export function createAudioProducer(sab) {
   };
 }
 
+const target = 8192; // 186 ms at 44.1 kHz
+
+// Service can bridge a short hitch but only a guest tick can advance
+// the mix during suspension. A pending discard belongs to the consumer.
+export function audioStep({ service, paused, sinceTick, sinceRead, buffered, pending, advanced }) {
+  if (paused) return 'paused';
+  if (service) {
+    if (sinceRead === null || buffered >= target * 0.75) return 'idle';
+    if (sinceTick >= 150) return 'stalled';
+  }
+  if (!pending && buffered < target) return 'running';
+  if (!service && advanced && (sinceRead === null || sinceRead > 250)) return 'suspended';
+  return 'idle';
+}
+
 // A yield advances the game. Service calls during loading and mailbox waits
 // can bridge a short hitch, but cannot update or stop DirectSound loops.
 export function createAudioPump(mod, producer, clock = () => performance.now()) {
-  const chunk = 1024, target = 8192; // 186 ms at the runtime's 44.1 kHz
+  const chunk = 1024;
   const ptr = mod._malloc(chunk * 2 * 4);
-  let lastTick = clock(), lastRead = lastTick, lastMs = 0;
-  let read = producer.getReadPos(), started = false;
+  let lastTick = clock(), lastRead = null, lastMs = 0;
+  let read = producer.getReadPos();
 
   function mix(frames, publish) {
     while (frames > 0) {
@@ -76,68 +91,85 @@ export function createAudioPump(mod, producer, clock = () => performance.now()) 
     }
   }
 
-  function pump(now, ms) {
-    if (producer.isPaused()) return;
+  function pump(service, ms) {
+    const now = clock();
+    if (!service) lastTick = now;
+    const paused = producer.isPaused();
     const pos = producer.getReadPos();
-    if (pos !== read) {
+    if (!paused && pos !== read) {
       read = pos;
-      started = true;
       lastRead = now;
     }
     const buffered = producer.getBufferedFrames();
-    // A callback already in flight when discard was requested may have
-    // consumed only part of the queue. Wait for the worklet's acknowledgement.
-    if (buffered < target && !producer.discardPending()) {
-      mix(target - buffered, true);
-      lastMs = ms;
-    } else if (ms > lastMs && (!started || now - lastRead > 250)) {
-      // Before unlock or while suspended, the game keeps advancing. Have
-      // the consumer drop the old queue once it wakes up.
-      producer.discard();
-      mix(Math.min(Math.round((ms - lastMs) * 44.1), 4096), false);
-      lastMs = ms;
+    const phase = audioStep({
+      service, paused, buffered, pending: producer.discardPending(), advanced: ms > lastMs,
+      sinceTick: now - lastTick, sinceRead: lastRead === null ? null : now - lastRead,
+    });
+    switch (phase) {
+      case 'paused':
+      case 'idle': return;
+      case 'stalled': return producer.drain();
+      case 'running':
+        mix(target - buffered, true);
+        break;
+      case 'suspended':
+        producer.discard();
+        mix(Math.min(Math.round((ms - lastMs) * 44.1), 4096), false);
+        break;
+      default: throw new Error('Unknown pump phase ' + phase);
     }
+    lastMs = ms;
   }
 
   return {
-    tick(ms) {
-      lastTick = clock();
-      pump(lastTick, ms);
-    },
-    service() {
-      if (!started || producer.isPaused() || producer.getBufferedFrames() >= target * 0.75) return;
-      const now = clock();
-      if (now - lastTick >= 150) producer.drain();
-      else pump(now, lastMs);
-    },
+    tick(ms) { pump(false, ms); },
+    service() { pump(true, lastMs); },
   };
+}
+
+export function nextOutput(output, event, resource) {
+  if (event === 'close') return { tag: 'closed' };
+  switch (output.tag) {
+    case 'locked': return event === 'unlock' ? { tag: 'connecting', loading: resource } : output;
+    case 'connecting':
+      if (event === 'connected') return { tag: 'connected', node: resource };
+      return event === 'fail' ? { tag: 'locked' } : output;
+    case 'connected':
+    case 'closed': return output;
+    default: throw new Error('Unknown audio output ' + output.tag);
+  }
 }
 
 export function createAudioOutput(sab, workletUrl = new URL('./playable_audio_worklet.mjs', import.meta.url)) {
   const control = new Int32Array(sab, 0, HEADER_WORDS);
-  let context, node, loading, destroyed = false;
+  let context;
+  let output = { tag: 'locked' };
 
   async function connect(ctx) {
     await ctx.audioWorklet.addModule(workletUrl);
-    if (destroyed) return;
-    node = new AudioWorkletNode(ctx, 'i76-playable-audio', {
+    if (output.tag === 'closed') return;
+    const node = new AudioWorkletNode(ctx, 'i76-playable-audio', {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
       processorOptions: { sab },
     });
     node.connect(ctx.destination);
+    output = nextOutput(output, 'connected', node);
   }
 
   return {
     async unlock() {
-      if (destroyed) throw new Error('Audio output is closed');
+      if (output.tag === 'closed') throw new Error('Audio output is closed');
       context ??= new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
       // Call resume synchronously within the user gesture, before awaiting module I/O.
       const resumed = context.resume();
-      loading ??= connect(context).catch(error => {
-        loading = undefined;
-        throw error;
-      });
-      await Promise.all([resumed, loading]);
+      if (output.tag === 'locked') {
+        const loading = connect(context).catch(error => {
+          output = nextOutput(output, 'fail');
+          throw error;
+        });
+        output = nextOutput(output, 'unlock', loading);
+      }
+      await Promise.all([resumed, output.loading]);
     },
     setMuted(value) { Atomics.store(control, MUTED, value ? 1 : 0); },
     setPaused(value) { Atomics.store(control, PAUSED, value ? 1 : 0); },
@@ -146,7 +178,7 @@ export function createAudioOutput(sab, workletUrl = new URL('./playable_audio_wo
     },
     getState() {
       return {
-        state: destroyed ? 'closed' : context?.state ?? 'locked',
+        state: output.tag === 'closed' ? 'closed' : context?.state ?? 'locked',
         muted: !!Atomics.load(control, MUTED),
         paused: !!Atomics.load(control, PAUSED),
         volume: Atomics.load(control, GAIN) / 10000,
@@ -154,11 +186,12 @@ export function createAudioOutput(sab, workletUrl = new URL('./playable_audio_wo
       };
     },
     async destroy() {
-      if (destroyed) return;
-      destroyed = true;
+      if (output.tag === 'closed') return;
+      const { node } = output;
+      output = nextOutput(output, 'close');
       node?.disconnect();
       if (context && context.state !== 'closed') await context.close();
-      node = context = loading = undefined;
+      context = undefined;
     },
   };
 }

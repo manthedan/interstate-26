@@ -5,6 +5,11 @@ const pulseMs = 120;
 const deadzone = 0.18;
 const magnitude = value => Math.max(0, Math.min(1, (value - deadzone) / (1 - deadzone)));
 
+function steer(value) {
+  const x = magnitude(value);
+  return x * x * (3 - 2 * x);
+}
+
 function findPad() {
   let pads;
   try {
@@ -28,6 +33,7 @@ function findPad() {
 export function createGamepadBridge({ onKey, onAction, onStatus } = {}) {
   const held = new Set();
   const starts = new Map();
+  const triggers = new Set();
   let signedTriggers = false;
   let current,
     previous = 0,
@@ -53,6 +59,7 @@ export function createGamepadBridge({ onKey, onAction, onStatus } = {}) {
   function release() {
     for (const code of held) key(code, false);
     starts.clear();
+    triggers.clear();
   }
   function disconnect() {
     release();
@@ -85,7 +92,9 @@ export function createGamepadBridge({ onKey, onAction, onStatus } = {}) {
     let mask = 0;
     for (let i = 0; i < buttons.length && i < 32; i++) {
       const button = buttons[i];
-      if (button?.pressed || (button?.value ?? button) >= 0.5) mask |= 1 << i;
+      // Schmitt edges reject analog shoulder chatter without delaying a tap.
+      const value = button?.value ?? button;
+      if (value ? value >= ((previous & (1 << i)) ? 0.4 : 0.55) : button?.pressed) mask |= 1 << i;
     }
     const down = i => !!(mask & (1 << i));
     if (!current) {
@@ -103,14 +112,16 @@ export function createGamepadBridge({ onKey, onAction, onStatus } = {}) {
     const raw = pad.mapping !== 'standard' && axes.length >= 6 && buttons.length <= 11;
     if (raw && (axes[2] < -deadzone || axes[5] < -deadzone)) signedTriggers = true;
     const trigger = (i, axis) => {
-      if (raw) return magnitude(signedTriggers ? (axes[axis] + 1) / 2 : axes[axis]);
       const b = buttons[i];
-      const value = typeof b === 'number' ? b : b?.value;
-      return magnitude(value || (down(i) ? 1 : 0));
+      const value = raw ? (signedTriggers ? (axes[axis] + 1) / 2 : axes[axis])
+        : (typeof b === 'number' ? b : b?.value) || (down(i) ? 1 : 0);
+      if (value >= deadzone) triggers.add(i);
+      if (value <= 0.12) triggers.delete(i);
+      return triggers.has(i) ? Math.max(0.06, magnitude(value)) : 0;
     };
     const x = axes[0] || 0;
-    drive('Numpad4', down(14) ? 1 : magnitude(-x), nowMs);
-    drive('Numpad6', down(15) ? 1 : magnitude(x), nowMs);
+    drive('Numpad4', down(14) ? 1 : steer(-x), nowMs);
+    drive('Numpad6', down(15) ? 1 : steer(x), nowMs);
     drive('Numpad8', down(12) ? 1 : Math.max(trigger(7, 5), magnitude(-axes[1] || 0)), nowMs);
     drive('Numpad2', down(13) ? 1 : trigger(6, 2), nowMs);
     key('Space', down(0) || down(5));

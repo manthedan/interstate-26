@@ -1,12 +1,12 @@
 // Keep all modal styles local so this works in both playable shells.
 export function createNetUi({
-  netBridge: net, toolbarEl, containerEl = document.body, initialRoomCode, onLog, onOpen,
+  netBridge: net, toolbarEl, containerEl = document.body, initialRoomCode, onLog, onOpen, onClose,
 }) {
   const button = document.createElement('button');
   button.id = 'btn-multiplayer';
   button.type = 'button';
   button.setAttribute('aria-haspopup', 'dialog');
-  toolbarEl.append(button);
+  toolbarEl.insertBefore(button, toolbarEl.querySelector('#btn-settings'));
   const dialog = document.createElement('dialog');
   dialog.id = 'net-room';
   dialog.setAttribute('aria-labelledby', 'net-title');
@@ -107,7 +107,8 @@ export function createNetUi({
   function open() { render(); dialog.showModal(); onOpen?.(); }
   function close() {
     dialog.close();
-    (document.querySelector('#screen') || button).focus({ preventScroll: true });
+    if (onClose) onClose();
+    else (document.querySelector('#screen') || button).focus({ preventScroll: true });
   }
   button.onclick = open;
   el('close').onclick = close;

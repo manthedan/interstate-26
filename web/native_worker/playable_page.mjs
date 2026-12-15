@@ -1,5 +1,6 @@
 // I76_PLAYABLE Main Page: supports BOTH zero-server drag-and-drop browser
 // recompiler mode (window.playableDrop present) and legacy local server mode.
+import './playable_layout.mjs';
 import { createPlayableDisplay } from './playable_display.mjs';
 import { createAudioRing, createAudioOutput } from './playable_audio.mjs';
 import { createOverlayStore } from './playable_idb.mjs';
@@ -7,6 +8,7 @@ import { createMusicPlayer } from './playable_music.mjs';
 import { canHideSoftwareFrame, createHdController } from './playable_hd_bridge.mjs';
 import { createGamepadBridge } from './playable_gamepad.mjs';
 import { createAutoReverse, createControlsController } from './playable_controls.mjs';
+import { nextSession, nextEscape, isPaused, inputMode } from './playable_session.mjs';
 
 async function importNet(name) {
   try {
@@ -105,17 +107,14 @@ flushChannel.port1.onmessage = () => flushToWorker();
 
 const queue = [];
 const MAX_EVENTS = 240;
-let paused = false;
+let session = nextSession('idle', 'start');
 let audioUnlocked = false;
-let audioMuted = true;
 let musicWasPlaying = false;
 let guestMs = 0, lastWake = performance.now();
 let drivingPeriod = 0, lastStep = 0, polls = 0;
-let waitingWorker = false;
 let curWidth = 640;
 let curHeight = 480;
 let mouseButtons = 0;
-let ended = false;
 
 const musicPlayer = createMusicPlayer({
   baseUrl: '/assets/music',
@@ -133,6 +132,8 @@ try { if (localStorage.getItem('i76-simfps') === '30') simRate = 30; } catch {}
 if (['0', '20', '30', '60'].includes(requestedRate)) simRate = Number(requestedRate);
 const simButton = document.getElementById('btn-sim-rate');
 function updateSimButton() {
+  const rate = simRate === 20 ? '1997, 20 Hz' : simRate ? `${simRate} Hz` : 'uncapped';
+  simButton.setAttribute('aria-label', 'Physics rate: ' + rate);
   simButton.textContent = simRate === 20 ? "Sim: '97 20Hz" : simRate ? `Sim: ${simRate}Hz` : 'Sim: Free';
 }
 updateSimButton();
@@ -188,12 +189,28 @@ window.playableHd = hdController;
 window.playableState.hd = hdController.getState();
 
 const toolbarElForControls = document.querySelector('#toolbar');
+const settings = document.querySelector('#settings');
+settings.addEventListener('beforetoggle', event => {
+  if (event.newState === 'open') releaseAllInputs();
+});
+// Native popovers allow Tab to leave. Close when focus moves back to play.
+for (const surface of [canvas, stageEl]) surface?.addEventListener('focus', () => {
+  if (settings.matches(':popover-open')) settings.hidePopover();
+});
+// Pointer users can resume driving immediately after a quick toggle.
+toolbarElForControls.addEventListener('click', event => {
+  if (event.detail && [btnViewMode, btnRenderStyle, btnAudio, volInput].includes(event.target)) focusGame();
+});
 const activeKeys = new Map();
+const heldAutoKeys = new Set();
 let lastEscapeMs = 0;
-let escapeStage = 0; // -1=redraw underlay, 0=idle, 1=send down, 2=send up
+let escapeStage = 'idle';
 const keyDownFrame = new Map();
 const mouseDownYield = new Map();
-let workerYields = 0;
+let workerYields = 0, presentations = 0;
+let actionFrame = -1;
+const releasedFrame = new Map();
+let clickOrigin = null;
 
 const autoReverse = createAutoReverse((code, down) => {
   const [vk, scan, extended] = KEY_MAP[code];
@@ -201,22 +218,46 @@ const autoReverse = createAutoReverse((code, down) => {
 });
 
 function driving() {
-  return Boolean(window.playableState.hd?.active3d && !hdController.isPausePeek());
+  return currentInput() === 'driving-3d';
+}
+
+function currentInput() {
+  return inputMode(session, controls.isOpen(), netUi?.dialog.open,
+    window.playableState.hd?.active3d && !hdController.isPausePeek(), settings.matches(':popover-open'));
+}
+
+function acceptsInput(mode = currentInput()) {
+  return mode === 'driving-3d' || mode === 'menu-2d';
 }
 
 function autoReverseEnabled() {
-  return window.playableState.controls?.autoReverse && driving()
-    && !escapeStage && !paused && !controls?.isOpen?.() && !netUi?.isOpen?.();
+  return window.playableState.controls?.autoReverse && escapeStage === 'idle' && currentInput() === 'driving-3d';
 }
 
 function releaseAllInputs() {
+  clickOrigin = null;
+  releasedFrame.clear();
+  actionFrame = -1;
   autoReverse.reset();
   activeKeys.clear();
+  heldAutoKeys.clear();
   keyDownFrame.clear();
   mouseDownYield.clear();
   mouseButtons = 0;
-  escapeStage = 0;
+  escapeStage = nextEscape(escapeStage, 'cancel');
+  // A full queue or deferred shell tap must never swallow release-all.
+  // Preserve non-input notifications such as music completion.
+  const notifications = queue.filter(([kind]) => kind === 6);
+  queue.length = 0;
+  queue.push(...notifications.slice(0, MAX_EVENTS - 1));
+  hdController.cancelSplitDrag();
   enqueue(5, 0, 0, 0);
+}
+
+function focusGame() {
+  const surface = canvas.hidden && stageEl ? stageEl : canvas;
+  if (!surface.hasAttribute('tabindex')) surface.tabIndex = -1;
+  surface.focus({ preventScroll: true });
 }
 
 let netBridge = null;
@@ -254,6 +295,7 @@ if (netMod?.createNetBridge) {
       containerEl: document.body,
       initialRoomCode: initialRoomCode || undefined,
       onOpen: () => releaseAllInputs(),
+      onClose: focusGame,
       onLog: appendLog,
     });
     window.playableNetUi = netUi;
@@ -276,8 +318,14 @@ const controls = createControlsController({
   toolbarEl: toolbarElForControls,
   containerEl: document.body,
   hudKeysEl,
-  onOpen: () => releaseAllInputs(),
-  onClose: () => canvas.focus(),
+  onOpen: () => {
+    releaseAllInputs();
+    document.querySelector('#player').inert = true;
+  },
+  onClose: () => {
+    document.querySelector('#player').inert = false;
+    focusGame();
+  },
   onChange: (st) => {
     if (st.autoReverse !== window.playableState.controls.autoReverse) {
       releaseAllInputs();
@@ -290,29 +338,36 @@ window.playableControls = controls;
 window.playableState.controls = controls.getState();
 
 function triggerEscape() {
-  if (!window.playableState.ready || paused || ended) return;
+  if (!acceptsInput()) return;
   const now = performance.now();
-  if (escapeStage !== 0 || now - lastEscapeMs < 300) return;
+  if (escapeStage !== 'idle' || now - lastEscapeMs < 300) return;
   lastEscapeMs = now;
   releaseAllInputs();
   hdController.onKeyDown('Escape');
   // The first GDI present can reuse the last software back buffer.
-  escapeStage = window.playableState.fastSimActive ? -1 : 1;
+  escapeStage = nextEscape(escapeStage, window.playableState.fastSimActive ? 'fast' : 'request');
 }
 if (btnMenuEsc) {
   btnMenuEsc.onclick = () => {
-    canvas.focus();
+    focusGame();
     triggerEscape();
   };
 }
 
 function enqueue(kind, a, b, c) {
-  if (queue.length < MAX_EVENTS) queue.push([kind, a | 0, b | 0, c | 0]);
+  if (kind === 3 && queue.at(-1)?.[0] === 3) queue.pop();
+  // Leave room for the synthetic Escape edge even during pointer floods.
+  const reserve = escapeStage !== 'idle' && !(kind === 1 && a === 27);
+  const limit = reserve ? MAX_EVENTS - 1 : MAX_EVENTS;
+  if (queue.length >= limit) return;
+  queue.push([kind, a | 0, b | 0, c | 0]);
+  if (kind === 1 && c && actionKeys.has(a) && driving()) hdController.confirmInput(actionKeys.get(a));
+
 }
 
 function flushToWorker() {
-  if (!waitingWorker || paused || ended) return;
-  waitingWorker = false;
+  if (session !== 'waiting') return;
+  session = nextSession(session, 'flush');
   // Accumulate fractional milliseconds before rounding for the integer Win32
   // clock. A driving frame can yield several times while polling input.
   const wake = performance.now();
@@ -332,20 +387,17 @@ function flushToWorker() {
   polls++;
   lastWake = wake;
   const nowMs = Math.max(1, Math.round(guestMs));
-  if (escapeStage === 1) {
-    const esc = KEY_MAP.Escape;
-    enqueue(1, esc[0], esc[1] | (esc[2] << 16), 1);
-    escapeStage = 2;
-  } else if (escapeStage === 2) {
-    const esc = KEY_MAP.Escape;
-    enqueue(1, esc[0], esc[1] | (esc[2] << 16), 0);
-    escapeStage = 0;
+  if (escapeStage === 'down' || escapeStage === 'up') {
+    const [vk, scan, ext] = KEY_MAP.Escape;
+    enqueue(1, vk, scan | (ext << 16), Number(escapeStage === 'down'));
+    escapeStage = nextEscape(escapeStage, 'flush');
   }
   // Guarantee quick keyboard taps and mouse clicks stay held across at least one
   // guest poll cycle (and one rendered frame in 3D), so modal GetAsyncKeyState
   // dialogs (Garage, Save/Load Bookmark) and DirectInput never swallow a click or tap.
-  const is3dDriving = driving();
-  const curFrame = window.playableState.frames || 0;
+  const is3dDriving = currentInput() === 'driving-3d';
+  const curFrame = presentations;
+  let actionBlocked = actionFrame === curFrame;
   const wallNow = performance.now();
   autoReverse.update(autoReverseEnabled(), hdController.getLatestScene()?.telemetry, wallNow);
   const send = [];
@@ -358,6 +410,13 @@ function flushToWorker() {
     const ev = queue[i];
     const [k, a, b, c] = ev;
     if (k === 1) {
+      const ordered = is3dDriving && actionKeys.has(a);
+      // DirectInput samples levels. Separate successive downs and leave a
+      // sampled up between taps of the same key, including RMB / Digit2.
+      if (ordered && c && (actionBlocked || releasedFrame.get(a) === curFrame || deferredKeys.has(a))) {
+        actionBlocked = true;
+        deferredKeys.add(a);
+      }
       if (deferredKeys.has(a)) {
         defer.push(ev);
         continue;
@@ -375,8 +434,13 @@ function flushToWorker() {
           defer.push(ev);
           continue;
         }
+        if (ordered && down) releasedFrame.set(a, curFrame);
         keyDownFrame.delete(a);
       } else if (c === 1) {
+        if (ordered) {
+          actionFrame = curFrame;
+          actionBlocked = true;
+        }
         keyDownFrame.set(a, { frame: curFrame, yield: workerYields, t: wallNow });
         sentKeyDown.add(a);
       }
@@ -426,7 +490,7 @@ function flushToWorker() {
   queue.length = 0;
   for (let i = 0; i < defer.length; i++) queue.push(defer[i]);
   const hd = hdController.getState();
-  Atomics.store(ctrl, 3, +(fastSim && !escapeStage && canHideSoftwareFrame(hd)));
+  Atomics.store(ctrl, 3, +(fastSim && escapeStage === 'idle' && canHideSoftwareFrame(hd)));
   Atomics.store(ctrl, 1, nowMs);
   Atomics.store(ctrl, 2, n);
   Atomics.store(ctrl, 0, 2);
@@ -465,6 +529,15 @@ const ALPHA_SC = {
 for (const [ch, sc] of Object.entries(ALPHA_SC)) KEY_MAP['Key' + ch] = [ch.charCodeAt(0), sc, 0];
 for (let f = 1; f <= 12; f++) KEY_MAP['F' + f] = [0x6f + f, f <= 10 ? 0x3a + f : (f === 11 ? 0x57 : 0x58), 0];
 
+// Match resolved guest keys so aliases, remaps and gamepads share the same
+// ordering and feedback without delaying steering or shell typing.
+const actionKeys = new Map([
+  [KEY_MAP.Tab[0], 'SHIFT'], [KEY_MAP.Enter[0], 'CYCLE'],
+  [KEY_MAP.Period[0], 'SHIFT'], [KEY_MAP.Comma[0], 'SHIFT'],
+  [KEY_MAP.Space[0], 'FIRE'], [KEY_MAP.KeyL[0], 'LINK'],
+]);
+for (let i = 1; i <= 9; i++) actionKeys.set(KEY_MAP['Digit' + i][0], 'SLOT ' + i);
+
 function mapMouse(e) {
   const r = (stageEl || canvas).getBoundingClientRect();
   const x = Math.max(0, Math.min(curWidth - 1, Math.floor(((e.clientX - r.left) * curWidth) / r.width)));
@@ -472,12 +545,23 @@ function mapMouse(e) {
   return [x, y];
 }
 
+// Let the browser handle popover dismissal and native control keys. Plain Tab
+// still shifts gears while driving. Shift+Tab always reaches the toolbar.
+function isUiKey(e) {
+  if (!(e.target instanceof Element)) return false;
+  if (e.code === 'Tab') return e.shiftKey || (e.target !== canvas && e.target !== stageEl) || !driving();
+  if (!toolbarElForControls.contains(e.target)) return false;
+  return e.code === 'Enter' || e.code === 'Space' ||
+    (e.target.matches('input,select') && /^(Arrow|Page|Home|End)/.test(e.code));
+}
+
 window.addEventListener('keydown', (e) => {
-  if (controls.isOpen()) {
+  const mode = currentInput();
+  if (mode === 'modal-controls') {
     controls.handleModalKeyDown(e);
     return;
   }
-  if (!window.playableState.ready || paused || netUi?.isOpen?.()) return;
+  if (!acceptsInput(mode) || isUiKey(e)) return;
   if (e.code === 'F7' || e.code === 'F8' || e.code === 'F9' || e.code === 'F10') {
     if (e.repeat) {
       e.preventDefault();
@@ -493,7 +577,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  const is3dDriving = driving();
+  const is3dDriving = mode === 'driving-3d';
   const res = controls.resolveKey(e.code, {
     active3d: is3dDriving, dropSlot: hdController.getLatestScene()?.equipment?.dropSlot,
   });
@@ -523,6 +607,7 @@ window.addEventListener('keydown', (e) => {
   const m = KEY_MAP[res.targetCode];
   if (!m) return;
   if (autoReverse.input(e.code, res.targetCode, true, autoReverseEnabled(), performance.now())) {
+    heldAutoKeys.add(e.code);
     e.preventDefault();
     return;
   }
@@ -533,7 +618,9 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 window.addEventListener('keyup', (e) => {
-  if (controls.isOpen() || !window.playableState.ready || netUi?.isOpen?.()) return;
+  const heldByGame = activeKeys.has(e.code) || heldAutoKeys.has(e.code);
+  if (!heldByGame && (!acceptsInput() || isUiKey(e))) return;
+  heldAutoKeys.delete(e.code);
   if (e.code === 'Escape' || (!activeKeys.has(e.code) && controls.getState().bindings.menu === e.code)) {
     e.preventDefault();
     return;
@@ -560,7 +647,7 @@ window.addEventListener('blur', () => {
 
 const gamepadBridge = createGamepadBridge({
   onKey(code, down) {
-    if (!window.playableState.ready || paused || ended || controls.isOpen() || netUi?.isOpen?.()) return;
+    if (!acceptsInput()) return;
     if (autoReverse.input('pad:' + code, code, down, autoReverseEnabled(), performance.now())) return;
     if (code === 'Escape') {
       if (down) triggerEscape();
@@ -572,7 +659,7 @@ const gamepadBridge = createGamepadBridge({
     enqueue(1, m[0], m[1] | (m[2] << 16), down ? 1 : 0);
   },
   onAction(action) {
-    if (!window.playableState.ready) return;
+    if (!acceptsInput()) return;
     if (action === 'cycleViewMode') hdController.cycleViewMode();
     else if (action === 'cycleLighting') hdController.cycleLightingPreset();
     else if (action === 'cycleStyle') hdController.cycleRenderStyle();
@@ -583,26 +670,27 @@ const gamepadBridge = createGamepadBridge({
   },
 });
 (function pollGamepad(now) {
-  if (!ended) {
-    if (window.playableState.ready && !paused) gamepadBridge.poll(now);
+  if (session !== 'shutdown') {
+    if (window.playableState.ready && !isPaused(session)) gamepadBridge.poll(now);
     requestAnimationFrame(pollGamepad);
   }
 })(performance.now());
 
-async function ensureAudioUnlocked() {
-  if (audioUnlocked) return;
+async function enableAudio(toggle = false) {
+  if (session === 'shutdown' || (audioUnlocked && !toggle)) return;
   try {
-    await audioOut.unlock();
-    audioUnlocked = true;
-    audioMuted = false;
-    const vol = Number(volInput.value) / 100;
-    audioOut.setMuted(false);
-    audioOut.setVolume(vol);
-    musicPlayer.setMuted(false);
-    musicPlayer.setMasterVolume(vol);
-    musicPlayer.unlock();
-    btnAudio.textContent = 'Mute Audio';
-    btnAudio.classList.add('active');
+    const muted = audioUnlocked && !musicPlayer.getState().muted;
+    if (!audioUnlocked) {
+      await audioOut.unlock();
+      if (session === 'shutdown' || audioUnlocked) return;
+      audioUnlocked = true;
+      audioOut.setVolume(Number(volInput.value) / 100);
+    }
+    audioOut.setMuted(muted);
+    musicPlayer.setMuted(muted);
+    if (!muted && !isPaused(session)) musicPlayer.unlock();
+    btnAudio.textContent = muted ? 'Unmute Audio' : 'Mute Audio';
+    btnAudio.classList.toggle('active', !muted);
   } catch (err) {
     appendLog('Audio setup failed: ' + err);
   }
@@ -620,11 +708,21 @@ function releaseSecondary() {
   return true;
 }
 // Pointerup only arrives after the last button in a chord is released.
-pointerTarget.addEventListener('lostpointercapture', releaseSecondary);
-pointerTarget.addEventListener('pointercancel', releaseSecondary);
+pointerTarget.addEventListener('lostpointercapture', () => {
+  hdController.cancelSplitDrag();
+  releaseSecondary();
+});
+pointerTarget.addEventListener('pointercancel', releaseAllInputs);
+function withinClick(e) {
+  if (clickOrigin?.id !== e.pointerId) return false;
+  if (Math.hypot(e.clientX - clickOrigin.x, e.clientY - clickOrigin.y) <= 5) return true;
+  clickOrigin = null; // Once dragged, never snap back.
+  return false;
+}
 pointerTarget.addEventListener('pointerdown', (e) => {
-  canvas.focus();
-  ensureAudioUnlocked();
+  if (!acceptsInput()) return;
+  focusGame();
+  enableAudio();
   if (hdController.handleSplitPointer(e, 'down')) {
     pointerTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -632,7 +730,7 @@ pointerTarget.addEventListener('pointerdown', (e) => {
   }
   pointerTarget.setPointerCapture(e.pointerId);
   const [x, y] = mapMouse(e);
-  if (e.button === 2 && driving() && !paused && !controls.isOpen() && !netUi?.isOpen?.()) {
+  if (e.button === 2 && currentInput() === 'driving-3d') {
     const action = controls.resolveKey('MouseRight', { active3d: true });
     if (action.actionId === 'fireSecondary') {
       const [vk, scan, ext] = KEY_MAP[action.targetCode];
@@ -642,71 +740,60 @@ pointerTarget.addEventListener('pointerdown', (e) => {
       return;
     }
   }
+  if (e.button === 0 && !driving())
+    clickOrigin = { id: e.pointerId, x: e.clientX, y: e.clientY, point: [x, y] };
   if (e.button === 0) mouseButtons |= 1;
   else if (e.button === 2) mouseButtons |= 2;
   enqueue(4, e.button, 1, (x << 16) | (y & 0xffff));
   e.preventDefault();
 });
 pointerTarget.addEventListener('pointermove', (e) => {
+  if (!acceptsInput()) return;
   if (!(e.buttons & 2)) releaseSecondary();
-  if (hdController.handleSplitPointer(e, 'move')) return;
+  if (hdController.handleSplitPointer(e, 'move') || withinClick(e)) return;
   const [x, y] = mapMouse(e);
   enqueue(3, x, y, mouseButtons);
 });
 pointerTarget.addEventListener('pointerup', (e) => {
+  if (!acceptsInput()) return;
   if (e.button === 2 && releaseSecondary()) return;
   if (hdController.handleSplitPointer(e, 'up')) return;
-  const [x, y] = mapMouse(e);
+  const [x, y] = withinClick(e) ? clickOrigin.point : mapMouse(e);
+  clickOrigin = null;
   if (e.button === 0) mouseButtons &= ~1;
   else if (e.button === 2) mouseButtons &= ~2;
   enqueue(4, e.button, 0, (x << 16) | (y & 0xffff));
 });
 pointerTarget.addEventListener('contextmenu', (e) => e.preventDefault());
 
-btnAudio.onclick = async () => {
-  try {
-    const vol = Number(volInput.value) / 100;
-    if (!audioUnlocked) {
-      await audioOut.unlock();
-      audioUnlocked = true;
-      audioMuted = false;
-      audioOut.setMuted(false);
-      audioOut.setVolume(vol);
-      musicPlayer.setMuted(false);
-      musicPlayer.setMasterVolume(vol);
-      musicPlayer.unlock();
-    } else {
-      audioMuted = !audioMuted;
-      audioOut.setMuted(audioMuted);
-      musicPlayer.setMuted(audioMuted);
-      if (!audioMuted) musicPlayer.unlock();
-    }
-    btnAudio.textContent = audioMuted ? 'Unmute Audio' : 'Mute Audio';
-    btnAudio.classList.toggle('active', !audioMuted);
-  } catch (err) {
-    appendLog('Audio setup failed: ' + err);
-  }
-};
+btnAudio.onclick = () => enableAudio(true);
 volInput.oninput = () => {
   const vol = Number(volInput.value) / 100;
   if (audioUnlocked) audioOut.setVolume(vol);
   musicPlayer.setMasterVolume(vol);
 };
 btnPause.onclick = () => {
-  paused = !paused;
+  if (session === 'shutdown') return;
+  const paused = !isPaused(session);
+  session = nextSession(session, paused ? 'pause' : 'resume');
   hdController.setPaused(paused);
   btnPause.textContent = paused ? 'Resume' : 'Pause';
+  btnPause.setAttribute('aria-pressed', String(paused));
+  if (paused) statusEl.textContent = 'Paused';
+  else if (statusEl.textContent === 'Paused') statusEl.textContent = '';
   if (paused) {
     releaseAllInputs();
     clearTimeout(pacingTimer);
     deadline = 0;
-    if (audioUnlocked) audioOut.setPaused(true);
+    audioOut.setPaused(true);
     musicWasPlaying = musicPlayer.getState().playing;
     if (musicWasPlaying) musicPlayer.pause();
   } else {
+    focusGame();
     lastWake = lastStep = performance.now();
-    if (audioUnlocked) audioOut.setPaused(false);
+    audioOut.setPaused(false);
     if (musicWasPlaying) musicPlayer.resume();
+    else if (!musicPlayer.getState().muted) musicPlayer.unlock();
     musicWasPlaying = false;
     flushToWorker();
   }
@@ -729,7 +816,20 @@ btnReset.onclick = async () => {
 };
 
 const worker = new Worker('./playable_worker.mjs', { type: 'module' });
+function endSession() {
+  session = nextSession(session, 'end');
+  clearTimeout(pacingTimer);
+  releaseAllInputs();
+  audioOut.setPaused(true);
+  audioOut.destroy().catch(appendLog);
+  gamepadBridge.dispose();
+  musicPlayer.stop();
+  hdController.destroy();
+  netUi?.destroy?.();
+  netBridge?.disconnect?.();
+}
 worker.onmessage = ({ data }) => {
+  if (session === 'shutdown') return;
   if (data.kind === 'progress') {
     statusEl.textContent = data.stage;
     dropShell?.progress(data.stage, data.fraction);
@@ -737,11 +837,10 @@ worker.onmessage = ({ data }) => {
     statusEl.textContent = `Loading assets ${data.loaded}/${data.total}…`;
   } else if (data.kind === 'ready') {
     lastWake = performance.now();
+    session = nextSession(session, 'ready');
     window.playableState.ready = true;
     window.playableState.recomp = data.recomp || null;
-    statusEl.textContent = data.recomp
-      ? `Running (${data.recomp.exeHit && data.recomp.dllHit ? 'cached' : 'compiled'} in ${data.recomp.totalMs} ms)`
-      : 'Running';
+    statusEl.textContent = '';
     dropShell?.ready();
     // Populate HD asset archive asynchronously in the background (zero boot stall!).
     if (selectedPkg) hdController.populateFromLocalPackage(selectedPkg);
@@ -758,6 +857,11 @@ worker.onmessage = ({ data }) => {
     else if (data.cmd === 3) musicPlayer.pause();
     else if (data.cmd === 4) musicPlayer.resume();
     else if (data.cmd === 5) musicPlayer.setMusicVolume(data.volume);
+    // Commands from the current guest step can arrive after the pause click.
+    if (isPaused(session) && data.cmd !== 5) {
+      musicWasPlaying = data.cmd === 1 || data.cmd === 4;
+      if (musicWasPlaying) musicPlayer.pause();
+    }
     window.playableState.music = musicPlayer.getState();
   } else if (data.kind === 'anet-tx') {
     netBridge?.send(data.channel, data.targetPeerId, data.msgType, data.bytes);
@@ -771,15 +875,16 @@ worker.onmessage = ({ data }) => {
       curHeight = data.frame.height;
       // Avoid uploading 640x480 classic frames to a hidden WebGL canvas in full HD mode,
       // but always present when a GDI menu/pause overlay is active.
-      if (hasGdiMenu || !data.hdScene?.active3d || (!data.fastSimActive && !canHideSoftwareFrame(hdBefore))) {
+      if (hasGdiMenu || data.hdScene?.mapOpen || !data.hdScene?.active3d || (!data.fastSimActive && !canHideSoftwareFrame(hdBefore))) {
         display.present(data.frame.indices, data.frame.palette, curWidth, curHeight, data.frame.paletteSeq);
       }
       window.playableState.frames++;
       window.playableState.lastFrameSeq = data.frame.frameSeq;
       recordSimFrame(nowWall);
-      if (escapeStage === -1 && !data.fastSimActive) escapeStage = 1;
+      if (!data.fastSimActive) escapeStage = nextEscape(escapeStage, 'present');
     }
     if (data.hasFrame) {
+      presentations++;
       drivingPeriod = simRate && data.hdScene?.active3d && !hasGdiMenu
         ? 1000 / simRate : 0;
       polls = 0;
@@ -807,9 +912,10 @@ worker.onmessage = ({ data }) => {
       const rms = data.audio.meter?.rms ?? 0;
       const m = window.playableState.music;
       const mStr = m.playing ? ` | music: trk ${m.track}` : '';
-      audioEl.textContent = `audio: ${audioMuted ? 'muted' : 'live'} | voices: ${data.audio.active} | plays: ${data.audio.plays} | rms: ${rms.toFixed(3)}${mStr}`;
+      audioEl.textContent = `audio: ${m.muted ? 'muted' : 'live'} | voices: ${data.audio.active} | plays: ${data.audio.plays} | rms: ${rms.toFixed(3)}${mStr}`;
     }
-    waitingWorker = true;
+    session = nextSession(session, 'yield');
+    if (session !== 'waiting') return;
     // Keep an absolute frame clock. Polling yields never consume a frame
     // budget. Sample queued input at wake-up, while the worklet keeps draining.
     if (!data.hasFrame || !simRate) {
@@ -826,12 +932,12 @@ worker.onmessage = ({ data }) => {
       else flushChannel.port2.postMessage(null);
     }
   } else if (data.kind === 'done') {
-    ended = true;
+    endSession();
     window.playableState.done = data;
     statusEl.textContent = `Exited (code ${data.code})`;
     if (data.error) appendLog(data.error);
   } else if (data.kind === 'error') {
-    ended = true;
+    endSession();
     window.playableState.error = data.message;
     statusEl.textContent = 'Error';
     dropShell?.fail(data.message);
@@ -843,7 +949,7 @@ worker.onmessage = ({ data }) => {
   }
 };
 worker.onerror = (e) => {
-  ended = true;
+  endSession();
   window.playableState.error = e.message;
   statusEl.textContent = 'Worker Error';
   dropShell?.fail(e.message);
@@ -876,6 +982,6 @@ if (dropShell && selectedPkg) {
     },
   });
 } else {
-  canvas.focus();
+  focusGame();
   worker.postMessage({ kind: 'start', inputSab, audioSab, netRxSab, profile });
 }

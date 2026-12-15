@@ -127,6 +127,18 @@ function saveConfig(config) {
   } catch {}
 }
 
+export function nextBinding(modal, event, action) {
+  switch (event) {
+    case 'close': return 'closed';
+    case 'open': return modal === 'closed' ? 'browse' : modal;
+    case 'capture':
+      if (modal === 'closed') return modal;
+      return modal === action ? 'browse' : action;
+    case 'finish': return modal === 'closed' ? modal : 'browse';
+    default: throw new Error('Unknown binding event ' + event);
+  }
+}
+
 export function createControlsController({
   toolbarEl,
   containerEl = globalThis.document?.body,
@@ -138,8 +150,8 @@ export function createControlsController({
   let config = loadSavedConfig();
   let codeToAction = new Map();
   let cameraIdx = 0;
-  let modalOpen = false;
-  let capturingActionId = null;
+  // Closed, browsing bindings, or capturing a specific action.
+  let modal = 'closed';
 
   function rebuildIndex() {
     codeToAction = new Map();
@@ -262,7 +274,7 @@ export function createControlsController({
       preset: config.preset,
       autoReverse: config.autoReverse,
       bindings: { ...config.bindings },
-      modalOpen,
+      modalOpen: modal !== 'closed',
     };
   }
 
@@ -285,7 +297,7 @@ export function createControlsController({
       }
       #i76-ctrl-backdrop[hidden] { display: none !important; }
       #i76-ctrl-modal {
-        width: min(760px, 100%); max-height: 90vh; overflow: auto;
+        width: min(760px, 100%); min-width: 0; max-height: 90vh; overflow: auto;
         background: #171614; color: #f8ebcf; border: 1px solid #6c5b43; border-radius: 8px;
         box-shadow: 0 24px 64px rgba(0,0,0,0.75); padding: 18px 20px;
         font: 13px/1.45 ui-monospace, monospace;
@@ -298,13 +310,13 @@ export function createControlsController({
       #i76-ctrl-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
       #i76-ctrl-note { color: #bfb5a3; font-size: 12px; margin: 0 0 12px; }
       #i76-ctrl-grid {
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 8px;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: 8px;
       }
       .i76-ctrl-row {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
         background: #211e1a; border: 1px solid #3a3228; border-radius: 5px; padding: 7px 10px;
       }
-      .i76-ctrl-row span { color: #e9dec7; }
+      .i76-ctrl-row span { min-width:0; overflow-wrap:anywhere; color: #e9dec7; }
       .i76-ctrl-bind {
         min-width: 96px; text-align: center; background: #302b25; color: #ffbd55;
         border: 1px solid #74644e; border-radius: 4px; padding: 4px 10px; cursor: pointer;
@@ -325,6 +337,8 @@ export function createControlsController({
       btnOpen.textContent = config.preset === 'wasd' ? 'Controls: WASD' : 'Controls: Classic';
     }
     overlay.querySelector('#i76-auto-reverse').checked = config.autoReverse;
+    const activeBind = globalThis.document?.activeElement?.closest?.('.i76-ctrl-bind');
+    const restoreAction = activeBind && listEl.contains(activeBind) ? activeBind.dataset.action : null;
     listEl.replaceChildren();
     for (const act of CONTROL_ACTIONS) {
       const row = document.createElement('div');
@@ -333,50 +347,63 @@ export function createControlsController({
       label.textContent = act.label;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'i76-ctrl-bind' + (capturingActionId === act.id ? ' capturing' : '');
+      btn.className = 'i76-ctrl-bind' + (modal === act.id ? ' capturing' : '');
       btn.dataset.action = act.id;
       const bound = config.bindings[act.id];
       const aliases = act.alt.filter(code => code !== bound && codeToAction.get(code) === act);
-      btn.textContent = capturingActionId === act.id ? 'Press key…'
+      btn.textContent = modal === act.id ? 'Press key…'
         : [bound, ...aliases].map(formatKeyCode).join(' / ');
       btn.onclick = () => {
-        capturingActionId = capturingActionId === act.id ? null : act.id;
+        modal = nextBinding(modal, 'capture', act.id);
         renderModal();
       };
       row.append(label, btn);
       listEl.append(row);
     }
+    if (restoreAction) {
+      listEl.querySelector(`.i76-ctrl-bind[data-action="${restoreAction}"]`)?.focus?.({ preventScroll: true });
+    }
   }
 
   function openModal() {
-    if (!overlay || modalOpen) return;
-    modalOpen = true;
-    capturingActionId = null;
+    if (!overlay || modal !== 'closed') return;
+    modal = nextBinding(modal, 'open');
     overlay.hidden = false;
     renderModal();
     onOpen?.();
+    overlay.querySelector('#i76-ctrl-close').focus({ preventScroll: true });
   }
 
   function closeModal() {
-    if (!overlay || !modalOpen) return;
-    modalOpen = false;
-    capturingActionId = null;
+    if (!overlay || modal === 'closed') return;
+    modal = nextBinding(modal, 'close');
     overlay.hidden = true;
     onClose?.();
   }
 
   function handleModalKeyDown(e) {
-    if (!modalOpen) return false;
-    e.preventDefault();
+    if (modal === 'closed') return false;
     e.stopPropagation();
-    if (capturingActionId) {
+    if (modal === 'browse' && e.code !== 'Escape') {
+      if (e.code === 'Tab') {
+        const items = overlay.querySelectorAll('button:not(:disabled), input');
+        const first = items[0], last = items[items.length - 1];
+        if (document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
+      return true; // Allow native keyboard activation and navigation.
+    }
+    e.preventDefault();
+    if (modal !== 'browse') {
       if (e.code === 'Escape') {
-        capturingActionId = null;
+        modal = nextBinding(modal, 'finish');
         renderModal();
         return true;
       }
-      const targetId = capturingActionId;
-      capturingActionId = null;
+      const targetId = modal;
+      modal = nextBinding(modal, 'finish');
       setBinding(targetId, e.code);
       return true;
     }
@@ -395,9 +422,7 @@ export function createControlsController({
       btnOpen.type = 'button';
       btnOpen.title = 'Switch WASD / Classic preset or click any key to rebind';
       btnOpen.onclick = () => openModal();
-      const statusAnchor = toolbarEl.querySelector('#status');
-      if (statusAnchor) toolbarEl.insertBefore(btnOpen, statusAnchor);
-      else toolbarEl.appendChild(btnOpen);
+      toolbarEl.insertBefore(btnOpen, toolbarEl.querySelector('#btn-settings'));
     }
     overlay = document.createElement('div');
     overlay.id = 'i76-ctrl-backdrop';
@@ -443,10 +468,40 @@ export function createControlsController({
     setBinding,
     open: openModal,
     close: closeModal,
-    isOpen: () => modalOpen,
+    isOpen: () => modal !== 'closed',
     handleModalKeyDown,
     getState,
   };
+}
+
+// Shift acknowledgement and virtual pedal are independent: the driver
+// can brake, release both pedals or change direction while Tab is in flight.
+export function gearStep(shift, request, gear, speed, elapsed, history) {
+  const engaged = gear && gear !== 'N' && gear !== 'P';
+  if (shift === 'to-r' || shift === 'to-d') {
+    if (elapsed >= 350 || (engaged && (gear === 'R') === (shift === 'to-r'))) shift = 'idle';
+  }
+  const hold = pedal => ({ shift, pedal, pulse: false });
+  switch (request) {
+    case 'coast': return hold(null);
+    case 'both': return hold('Numpad2');
+    case 'forward':
+    case 'backward': break;
+    default: throw new Error('Unknown pedal request ' + request);
+  }
+  const reverse = request === 'backward';
+  if (!gear || !Number.isFinite(speed)) return hold(reverse ? 'Numpad2' : 'Numpad8');
+  const pending = shift === 'to-r' || shift === 'to-d';
+  if (engaged && (gear === 'R') === reverse) {
+    // With live pedal history, wait for any opposite Tab still in flight.
+    return hold(history && pending ? null : 'Numpad8');
+  }
+  const stopped = history?.stopped ?? speed <= 2.5;
+  if (!stopped || (reverse && speed > 0.35 && history?.brakeMs < 100)) return hold('Numpad2');
+  const target = reverse ? 'to-r' : 'to-d';
+  if (shift === 'manual' || history?.manualWait || (elapsed < 350 && (!history || pending || reverse)))
+    return hold(shift === target && elapsed >= 180 ? 'Numpad8' : null);
+  return { shift: target, pedal: null, pulse: true };
 }
 
 // Keep aliases and gamepad pulses independent. Only the selected virtual pedal
@@ -456,8 +511,10 @@ export function createAutoReverse(sendKey) {
   const backward = new Set();
   let pedal = null;
   let lastShift = -Infinity;
-  let pendingReverse = null;
-  let manualHeld = false;
+  let lastManual = -Infinity;
+  let shift = 'idle';
+  let brakeSince = 0, stopped = false;
+  let tap = null, tapUntil = 0;
 
   function select(next) {
     if (next === pedal) return;
@@ -467,10 +524,13 @@ export function createAutoReverse(sendKey) {
   }
 
   function reset() {
+    tap = null;
+    stopped = false;
+    lastShift = -Infinity;
+    lastManual = -Infinity;
     forward.clear();
     backward.clear();
-    manualHeld = false;
-    pendingReverse = null;
+    shift = 'idle';
     select(null);
   }
 
@@ -478,37 +538,46 @@ export function createAutoReverse(sendKey) {
     if (!down && (forward.delete(source) || backward.delete(source))) return true;
     if (!enabled) return false;
     if (code === 'Tab') {
-      manualHeld = down;
       if (down) {
+        tap = null;
         lastShift = now;
-        pendingReverse = null;
-      }
+        lastManual = now;
+        shift = 'manual';
+      } else if (shift === 'manual') shift = 'idle';
       return false; // Pass manual shifts through unchanged.
     }
     if (!down || (code !== 'Numpad8' && code !== 'Numpad2')) return false;
+    if (code === 'Numpad2' && !backward.size) {
+      brakeSince = now;
+      stopped = false; // Do not inherit a previous stop when cresting a hill.
+    }
+    // Preserve a tap between polls. A newer direction replaces the old one.
+    tap = code;
+    tapUntil = now + 450;
     (code === 'Numpad8' ? forward : backward).add(source);
     return true;
   }
 
   function update(enabled, telemetry, now) {
     if (!enabled) return reset();
-    const wantsReverse = backward.size > 0;
     const { gear, speedMph } = telemetry ?? {};
-    if (gear && (gear === 'R') === pendingReverse) pendingReverse = null;
-    if (forward.size && wantsReverse) return select('Numpad2');
-    if (!forward.size && !wantsReverse) return select(null);
-    if (!gear || !Number.isFinite(speedMph)) {
-      return select(wantsReverse ? 'Numpad2' : 'Numpad8');
-    }
-    if ((gear === 'R') === wantsReverse) return select('Numpad8');
-    if (speedMph > 2.5) return select('Numpad2');
-    const elapsed = now - lastShift;
-    if (manualHeld || elapsed < 350) {
-      return select(pendingReverse === wantsReverse && elapsed >= 180 ? 'Numpad8' : null);
-    }
-    select(null);
+    if (now > tapUntil) tap = null;
+    if (speedMph <= 1.5) stopped = true;
+    if (speedMph >= 2.5) stopped = false;
+
+    // A short brake tap brakes for one poll without requesting reverse.
+    const brakeTap = tap === 'Numpad2' && !backward.size;
+    if (tap === 'Numpad2') tap = null;
+    const request = brakeTap || (forward.size && backward.size) ? 'both'
+      : backward.size ? 'backward' : forward.size || tap ? 'forward' : 'coast';
+    const next = gearStep(shift, request, gear, speedMph, now - lastShift,
+      { stopped, brakeMs: now - brakeSince, manualWait: now - lastManual < 350 });
+    shift = next.shift;
+    if (next.pedal === 'Numpad8' && (shift === 'idle' || shift === 'manual' ||
+        !gear || !Number.isFinite(speedMph))) tap = null;
+    select(next.pedal);
+    if (!next.pulse) return;
     lastShift = now;
-    pendingReverse = wantsReverse;
     // flushToWorker defers the up edge until a rendered frame has elapsed.
     sendKey('Tab', true);
     sendKey('Tab', false);

@@ -52,6 +52,7 @@ tools/lift/test_playable_dsound.c
 tools/lift/test_playable_gamepad.mjs
 tools/lift/test_playable_intake.mjs
 tools/lift/test_playable_runtime_wasm.mjs
+tools/lift/test_playable_states.mjs
 tools/lift/test_playable_vfs.c
 tools/lift/test_playable_win32_crt.c
 tools/net/signal_server.mjs
@@ -88,10 +89,12 @@ web/native_worker/playable_gamepad.mjs
 web/native_worker/playable_hd_bridge.mjs
 web/native_worker/playable_idb.mjs
 web/native_worker/playable_intake.mjs
+web/native_worker/playable_layout.mjs
 web/native_worker/playable_music.mjs
 web/native_worker/playable_page.mjs
 web/native_worker/playable_recomp_cache.mjs
 web/native_worker/playable_server.mjs
+web/native_worker/playable_session.mjs
 web/native_worker/playable_worker.mjs
 web/net/playable_net.mjs
 web/net/playable_net_ui.mjs

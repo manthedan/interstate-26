@@ -138,9 +138,9 @@ export function createMaterialTables(getBytes) {
 export function classifyRoadSurface(texName) {
   const name = base(texName || '');
   if (/lot|forecourt|_\dlt_/.test(name)) return 'lot';
-  if (/^[ri]\dd|^i.\d[_a]d|dirt/.test(name)) return 'dirt';
+  if (/^[ri]\d+d|^i.\d+[_a]d|dirt/.test(name)) return 'dirt';
   // W is the loose riverbed surface. Keep it off the painted asphalt path.
-  if (/^[ri]\d[gw]|^i.\d[_a][gw]|gravel/.test(name)) return 'gravel';
+  if (/^[ri]\d+[gw]|^i.\d+[_a][gw]|gravel/.test(name)) return 'gravel';
   return 'asphalt';
 }
 

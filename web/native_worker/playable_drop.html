@@ -22,58 +22,37 @@
   h1 { display:inline-block; margin:0; padding:0 .35em; background:var(--ink);
     font:italic 1000 clamp(26px,6vw,48px)/1.15 system-ui,sans-serif; letter-spacing:-.065em; text-transform:uppercase }
   h1 span, #recomp-stage { color:var(--amber) }
-  .eyebrow { color:#d2b890; letter-spacing:.22em; font-size:12px; margin:14px 0 6px }
-  #drop-zone { margin:12px clamp(12px,4vw,30px) 10px; border:2px dashed #856b47; border-radius:6px;
-    padding:14px 12px; background:#211f1c }
+  .eyebrow { color:#d2b890; letter-spacing:.22em; font-size:12px; margin:22px 0 10px }
+  #drop-zone { margin:22px clamp(12px,4vw,32px) 0; border:2px dashed #856b47; border-radius:6px;
+    padding:24px 14px; background:#211f1c }
   #drop-zone svg { height:38px; width:auto }
   #drop-zone.dragover { background:#44321d; border-color:var(--amber) }
   h2 { font:750 clamp(17px,3.5vw,22px)/1.25 system-ui,sans-serif; margin:6px 0 4px }
-  p { margin:0 auto 10px; max-width:46ch; color:#d2c6b5 }
-  .actions, #game-picker, #toolbar, #hud { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center }
+  p { margin:8px auto 18px; max-width:40ch; text-wrap:balance; font:15px/1.5 system-ui,sans-serif; color:#d2c6b5 }
+  .actions, #game-picker { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center }
   #btn-pick-folder { background:var(--amber); border-color:var(--amber); color:#211a10 }
   #btn-pick-folder:hover { background:#ffda8b }
   #game-picker, #recomp-progress, #notice { margin:10px 5%; overflow-wrap:anywhere }
   #game-picker button { flex:1; text-align:left; color:var(--amber); padding:11px 14px; min-width:min(200px,100%) }
   small { display:block; color:#d2c6b5; font-weight:400 }
   #recomp-bar { display:block; width:100%; margin:8px auto }
-  footer { padding:10px 20px 14px; color:#bfb5a3; font:12px/1.4 system-ui,sans-serif }
-  #player { width:min(1280px,96%); margin:auto; font-size:12px; height:100dvh; display:flex; flex-direction:column; gap:4px; padding:4px 0; overflow:hidden }
-  #toolbar, #hud { flex:none; gap:3px 6px; overflow-wrap:anywhere }
-  #toolbar button { padding:.25em .55em }
-  #toolbar { background:var(--ink); padding:4px; border:1px solid var(--line) }
-  #vol { width:80px; vertical-align:middle }
-  #viewport { flex:1; min-height:0; container-type:size; display:grid; place-items:center }
-  #stage { position:relative; aspect-ratio:4/3; width:min(100cqw, 100cqh * 4 / 3); background:black; overflow:hidden }
-  #stage.hd-active { aspect-ratio:16/9; width:min(100cqw, 100cqh * 16 / 9) }
-  #screen, #hd-screen, #hd-hud, #hd-movie { position:absolute; inset:0; display:block; width:100%; height:100% }
-  #screen { image-rendering:pixelated; cursor:crosshair }
-  #hd-screen { object-fit:cover }
-  #hd-hud { cursor:crosshair }
-  #hd-movie { object-fit:contain; background:black; pointer-events:none }
-  #hud { justify-content:space-between; color:#c3b79f }
-  #drive-toast { position:fixed; z-index:960; top:10px; left:50%; transform:translateX(-50%);
-    background:var(--ink); color:var(--amber); border:1px solid var(--amber); border-radius:4px;
-    font-weight:bold; padding:6px 14px; pointer-events:none }
-  #log { display:none; white-space:pre-wrap; max-height:120px; overflow:auto; color:#ff946b }
-  #toolbar { font-family:system-ui,sans-serif }
-  .style-picker { display:inline-flex; align-items:stretch; gap:2px }
-  .style-picker:has(#btn-hd-style[hidden]) { display:none }
-  #hd-style-select { width:24px; cursor:pointer; color:transparent;
-    border:1px solid #74644e; border-radius:4px; background:#302b25 }
-  #hd-style-select option { color:#f8ebcf; background:#302b25 }
-  #hd-style-select option:disabled { color:#998c77 }
-  #hd-style-select { appearance:none; background:#302b25 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23ffbd55' stroke-width='2' fill='none'/%3E%3C/svg%3E") center no-repeat }
-  @media (max-width:1100px) {
-    #toolbar { font-size:11px; gap:3px 5px }
-    #toolbar button { padding:.25em .4em }
-    #vol { width:55px }
+  footer a { color:var(--amber) }
+  footer { padding:18px 20px 20px; color:#bfb5a3; font:12px/1.4 system-ui,sans-serif }
+  #notice:empty, #game-picker:empty { display:none }
+  @media (max-width:520px) {
+    .eyebrow { letter-spacing:.12em; font-size:10px }
+    h1 { font-size:8vw }
+  }
+  @media (max-height:500px) {
+    .eyebrow, #drop-zone { margin-top:8px }
+    #drop-zone, footer { padding-block:8px }
   }
 </style>
 </head>
 <body>
 <main id="drop-overlay">
   <article>
-    <div class="eyebrow">INTERSTATE '76 IN THE BROWSER &nbsp; / &nbsp; LOCAL PLAY</div>
+    <div class="eyebrow">INTERSTATE '76 · LOCAL PLAY</div>
     <header><h1>Interstate <span>'26</span></h1></header>
     <section id="drop-zone">
       <svg width="92" height="52" viewBox="0 0 92 52" aria-hidden="true">
@@ -96,33 +75,44 @@
       <progress id="recomp-bar" max="1" aria-labelledby="recomp-stage"></progress>
     </div>
     <button id="retry" hidden>Change Game</button>
-    <footer>100% local in your browser — your GOG game files never leave your device. · <a href="./THIRD-PARTY-LICENSES.txt">Licenses</a> · <a href="./runtime-source.zip">Runtime source</a></footer>
+    <footer>Your GOG game files stay on this device.<br><a href="./THIRD-PARTY-LICENSES.txt">Licenses</a> · <a href="./runtime-source.zip">Runtime source</a></footer>
   </article>
 </main>
 <div id="player" hidden>
-  <div id="toolbar">
+  <div id="toolbar" role="group" aria-label="Game controls">
     <button id="btn-view-mode" title="Toggle Classic 1997 / HD Remaster / Split Wipe (F9)">Classic 1997</button>
     <span class="style-picker">
       <button id="btn-hd-style" hidden>Style: '76 Cinema</button>
       <select id="hd-style-select" title="Choose render style" aria-label="Choose render style" hidden></select>
     </span>
-    <button id="btn-hd-labs" aria-pressed="false" title="Include experimental WebGPU styles in the picker and F7 cycle" hidden>Labs</button>
+    <button id="btn-audio">Unmute Audio</button>
+    <label>Volume <input id="vol" type="range" min="0" max="100" value="80"></label>
+    <button id="btn-menu-esc" title="Open/close in-game Pause Menu (Esc)">Menu (Esc)</button>
+    <button id="btn-fullscreen">Fullscreen</button>
+    <button id="btn-settings" popovertarget="settings">Settings</button>
+    <span id="status" role="status">Booting…</span>
+  </div>
+  <div id="settings" popover aria-label="Settings" role="group">
+    <h2>Display &amp; physics</h2>
+    <button id="btn-hd-labs" aria-pressed="false" title="Include experimental WebGPU styles in the picker and F7 cycle" hidden>Experimental styles</button>
     <button id="btn-hd-camera" title="Switch chase framing between Modern and Classic 1997" hidden>Chase: Modern</button>
-    <button id="btn-hd-lighting" title="Cycle Lighting: Mission / Golden Hour / Blood Sunset / Midnight (F8)" hidden>Light: Mission</button>
+    <button id="btn-hd-lighting" title="Cycle Lighting: Mission / Golden Hour / Blood Sunset / Midnight (F8)" hidden>Lighting: Mission</button>
     <button id="btn-hd-fleet" title="Switch between enhanced and original stock models" hidden>Fleet: Enhanced</button>
-    <button id="btn-hud-style" title="Cycle HD HUD / Classic HUD / Clean (F10)" hidden>HUD: HD</button>
+    <button id="btn-hud-style" title="Cycle HD HUD / Classic HUD / Clean (F10)" hidden>HUD mode: HD</button>
     <button id="btn-hd-pack" title="Load optional Blender .glb / HD texture / HD movie pack">Load HD Pack</button>
     <input id="input-hd-pack" type="file" webkitdirectory multiple hidden>
+    <label for="btn-sim-rate">Physics rate</label>
     <button id="btn-sim-rate" title="Switch driving physics between Authentic '97 (20 Hz) and 30 Hz">Sim: '97 20Hz</button>
-    <button id="btn-audio">Unmute Audio</button>
-    <label>Vol <input id="vol" type="range" min="0" max="100" value="80"></label>
-    <button id="btn-menu-esc" title="Open/close in-game Pause Menu (Esc)">Menu (Esc)</button>
+    <h2>Session &amp; storage</h2>
     <button id="btn-pause">Pause</button>
-    <button id="btn-fullscreen">Fullscreen</button>
-    <button id="btn-reset-saves">Reset Saves</button>
     <button id="btn-change-game">Change Game</button>
+    <button id="btn-reset-saves" title="Delete local saves for this game">Reset Saves</button>
     <button id="btn-clear-cache">Clear Cache</button>
-    <span id="status" role="status">Booting…</span>
+    <details>
+      <summary>Performance &amp; audio</summary>
+      <span id="perf">fps: -- | p95: -- ms | mode: --</span>
+      <span id="audio-stats">audio: muted | voices: 0 | plays: 0</span>
+    </details>
   </div>
   <div id="viewport">
     <div id="stage">
@@ -133,8 +123,6 @@
     </div>
   </div>
   <div id="hud">
-    <span id="perf">fps: -- | p95: -- ms | mode: --</span>
-    <span id="audio-stats">audio: muted | voices: 0 | plays: 0</span>
     <span id="hud-keys"></span>
     <output id="drive-toast" hidden></output>
   </div>
@@ -250,7 +238,12 @@
     try {
       await createRecompCache().clear()
       if (typeof caches !== 'undefined') await caches.delete('i76-dev-assets-v1').catch(() => {})
-      byId('status').textContent = 'Cache cleared'
+      const status = byId('status')
+      status.textContent = 'Cache cleared'
+      setTimeout(() => {
+        if (status.textContent === 'Cache cleared')
+          status.textContent = byId('btn-pause').getAttribute('aria-pressed') === 'true' ? 'Paused' : ''
+      }, 3000)
     } catch (error) {
       byId('status').textContent = error.message
     }

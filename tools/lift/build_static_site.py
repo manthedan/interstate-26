@@ -23,6 +23,7 @@ if not NOTICES.is_dir():
 WEB_FILES = [
     ('web/native_worker/playable_drop.html', 'index.html'),
     ('web/native_worker/playable_page.mjs', 'playable_page.mjs'),
+    ('web/native_worker/playable_layout.mjs', 'playable_layout.mjs'),
     ('web/native_worker/playable_worker.mjs', 'playable_worker.mjs'),
     ('web/native_worker/playable_display.mjs', 'playable_display.mjs'),
     ('web/native_worker/playable_audio.mjs', 'playable_audio.mjs'),
@@ -34,6 +35,7 @@ WEB_FILES = [
     ('web/native_worker/playable_hd_bridge.mjs', 'playable_hd_bridge.mjs'),
     ('web/native_worker/playable_gamepad.mjs', 'playable_gamepad.mjs'),
     ('web/native_worker/playable_controls.mjs', 'playable_controls.mjs'),
+    ('web/native_worker/playable_session.mjs', 'playable_session.mjs'),
     ('web/recomp/pe32_discover.mjs', 'recomp/pe32_discover.mjs'),
     ('web/recomp/x86_decode.mjs', 'recomp/x86_decode.mjs'),
     ('web/recomp/wasm_emit.mjs', 'recomp/wasm_emit.mjs'),
