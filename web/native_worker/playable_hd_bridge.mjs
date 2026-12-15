@@ -175,7 +175,7 @@ export function createHdController({
       btnRenderStyle.textContent = 'Style: ' + STYLE_NAMES[renderStyle];
       btnRenderStyle.classList.toggle('active', renderStyle !== 'cinema');
       btnRenderStyle.title = state.backend === 'webgl2'
-        ? 'Cinema and Comic only. Other styles require WebGPU.' : 'Next style (F7 or ]), previous style ([)';
+        ? 'Cinema and Comic only. Other styles require WebGPU.' : 'Next style (F7), previous style (Backquote)';
     }
     if (styleSelect) {
       styleSelect.hidden = viewMode === 'classic';

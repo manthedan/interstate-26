@@ -764,7 +764,9 @@ export function createSceneInterpolator() {
       dt = 0;
       return;
     }
-    dt = dt ? dt + (gap-dt)*0.2 : gap;
+    // Render the newest pair over the upcoming guest tick. A live rate
+    // change takes effect immediately, independent of the last arrival gap.
+    dt = frame.simPeriodMs || (dt ? dt + (gap-dt)*0.2 : gap);
     const a = previous.camera, b = frame.camera;
     view = a && b && a.mode === b.mode && distance(a.eye, b.eye) <= 40
       ? [cameraRotation(a), cameraRotation(b)] : null;
@@ -790,7 +792,7 @@ export function createSceneInterpolator() {
   function sample(wallMs) {
     if (!previous) return current;
     // Hold the newest pose when the next tick is late, never extrapolate.
-    const t = Math.max(0, Math.min(1.15, (wallMs-wall)/dt));
+    const t = Math.max(0, Math.min(1, (wallMs-wall)/dt));
     if (t >= 1) return current;
     let camera = current.camera;
     if (view) {

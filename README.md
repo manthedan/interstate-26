@@ -24,6 +24,11 @@ If you already have the unpacked CI site artifact in dist, skip the build.
 
 - Drive with WASD, Auto-Reverse or a gamepad. Try the F1 cockpit with
   live gauges and rear-view mirror. Press M for the Road Atlas.
+- **Sim: '97 20Hz** defaults to Authentic '97 driving physics. Click to switch
+  to 30 Hz while driving. The browser remembers your choice. HD rendering
+  interpolates between ticks at either rate.
+- Use `[` and `]` for the original instruments, F7 for the next HD style
+  and Backquote for the previous style.
 - Switch between classic and HD with F9. Explore WebGPU and WebGL2 rendering,
   spinning .TMT wheels, .VTF liveries and opt-in 3D Labs experiments.
 - **Fleet: Enhanced** applies Runtime-Enhanced Stock to your original cars,

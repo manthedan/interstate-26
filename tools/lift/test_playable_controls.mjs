@@ -10,10 +10,10 @@ const storageKey = 'i76-controls-v1';
 const hudKeysEl = {};
 const controls = createControlsController({ hudKeysEl });
 const resolve = code => controls.resolveKey(code, { active3d: true });
-const legend = ' · Space fire · 1-5 wpn · E wep · L link · T lock · F/RMB sec · Q spec · V cam · \\ HD · Esc menu';
+const legend = ' · Space fire · 1-5 wpn · E wep · L link · T lock · F/RMB sec · Q spec · V cam · [ ] instruments · \\ HD · Esc menu';
 assert.equal(hudKeysEl.textContent, 'WASD/Arrows drive·rev' + legend);
-assert.equal(resolve('BracketLeft').hdAction, '__HD_PREV__');
-assert.equal(resolve('BracketRight').hdAction, '__HD_STYLE__');
+assert.equal(resolve('Backquote').hdAction, '__HD_PREV__');
+assert.equal(resolve('F7').hdAction, '__HD_STYLE__');
 assert.equal(resolve('Backslash').hdAction, '__HD_CLASSIC__');
 assert.equal(controls.getState().autoReverse, true);
 for (const [key, action, target] of [
@@ -174,7 +174,23 @@ storage.set(storageKey, JSON.stringify({
 }));
 const migrated = createControlsController();
 assert.equal(migrated.getState().bindings.throttle, 'KeyB');
-assert.equal(migrated.resolveKey('BracketLeft', { active3d: true }).hdAction, '__HD_PREV__');
+assert.equal(migrated.resolveKey('BracketLeft', { active3d: true }).targetCode, 'BracketLeft');
 migrated.setPreset('classic');
 assert.equal(migrated.resolveKey('Backslash', { active3d: true }).hdAction, '__HD_CLASSIC__');
+for (const preset of ['classic', 'wasd']) {
+  for (const bindings of [{}, { hdPrevious: 'BracketLeft', hdStyle: 'BracketRight' }]) {
+    storage.set(storageKey, JSON.stringify({ preset, bindings }));
+    const controller = createControlsController();
+    for (const code of ['BracketLeft', 'BracketRight']) {
+      for (const active3d of [true, false]) {
+        const result = controller.resolveKey(code, { active3d });
+        assert.equal(result.targetCode, code);
+        assert.equal(result.remapped, false);
+        assert.equal(result.hdAction, undefined);
+      }
+    }
+    assert.equal(controller.resolveKey('Backquote', { active3d: true }).hdAction, '__HD_PREV__');
+    assert.equal(controller.resolveKey('F7', { active3d: true }).hdAction, '__HD_STYLE__');
+  }
+}
 console.log('PASS playable controls, presets, persistence and arcade auto-reverse');

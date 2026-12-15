@@ -27,8 +27,8 @@ export const CONTROL_ACTIONS = [
   { id: 'poetry', label: 'Recite Poetry', target: 'KeyC', wasd: 'KeyP', alt: [], classic: 'KeyC' },
   { id: 'hdMode', label: 'HD / Split / Classic', target: '__HD_MODE__', wasd: 'F9', alt: [], classic: 'F9' },
   { id: 'hdClassic', label: 'Classic / HD', target: '__HD_CLASSIC__', wasd: 'Backslash', alt: [], classic: 'Backslash' },
-  { id: 'hdPrevious', label: 'Previous style', target: '__HD_PREV__', wasd: 'BracketLeft', alt: [], classic: 'BracketLeft' },
-  { id: 'hdStyle', label: 'Next style', target: '__HD_STYLE__', wasd: 'BracketRight', alt: ['F7'], classic: 'BracketRight' },
+  { id: 'hdPrevious', label: 'Previous style', target: '__HD_PREV__', wasd: 'Backquote', alt: [], classic: 'Backquote' },
+  { id: 'hdStyle', label: 'Next style', target: '__HD_STYLE__', wasd: 'F7', alt: [], classic: 'F7' },
   { id: 'hdLight', label: 'Lighting: Time of Day', target: '__HD_LIGHT__', wasd: 'F8', alt: [], classic: 'F8' },
   { id: 'hdHud', label: 'HUD Mode (HD/Classic/Off)', target: '__HD_HUD__', wasd: 'Equal', alt: ['F10'], classic: 'F10' },
   { id: 'menu', label: 'Pause / Menu', target: 'Escape', wasd: 'Escape', alt: [], classic: 'Escape' },
@@ -102,6 +102,10 @@ function loadSavedConfig() {
           saved.hdMode === 'BracketLeft' && saved.hdLight === 'Backslash') {
         delete saved.hdMode;
         delete saved.hdLight;
+      }
+      if (saved.hdPrevious === 'BracketLeft' && saved.hdStyle === 'BracketRight') {
+        delete saved.hdPrevious;
+        delete saved.hdStyle;
       }
       const base = config.bindings;
       const assigned = new Set(Object.values(parsed.bindings));
@@ -182,7 +186,7 @@ export function createControlsController({
     const shift = config.autoReverse ? '·rev' : ` · ${key('reverse')} rev`;
     hudKeysEl.textContent =
       `${drive} drive${shift} · ${key('firePrimary')} fire · 1-5 wpn · ${key('cycleWeapon')} wep · ${key('linkWeapons')} link · ${key('targetEnemy')} lock`
-      + ` · ${key('fireSecondary')}${config.preset === 'wasd' ? '/RMB' : ''} sec · ${key('dropSpecial')} spec · ${key('cameraToggle')} cam · ${key('hdClassic')} HD · ${key('menu')} menu`;
+      + ` · ${key('fireSecondary')}${config.preset === 'wasd' ? '/RMB' : ''} sec · ${key('dropSpecial')} spec · ${key('cameraToggle')} cam · [ ] instruments · ${key('hdClassic')} HD · ${key('menu')} menu`;
   }
 
   rebuildIndex();

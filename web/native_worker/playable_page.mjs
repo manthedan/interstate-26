@@ -89,7 +89,7 @@ const [netMod, netUiMod] = await Promise.all([
 const netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
 let idbQueue = Promise.resolve();
 let resettingSaves = false;
-let deadline = 0, lastRate = 0, pacingTimer = 0;
+let deadline = 0, pacingTimer = 0;
 const simFrameTimes = [];
 function recordSimFrame(nowWall) {
   simFrameTimes.push(nowWall);
@@ -109,9 +109,8 @@ let paused = false;
 let audioUnlocked = false;
 let audioMuted = true;
 let musicWasPlaying = false;
-let simBaseMs = performance.now();
-let simPausedMs = 0;
-let pauseStartMs = 0;
+let guestMs = 0, lastWake = performance.now();
+let drivingPeriod = 0, lastStep = 0, polls = 0;
 let waitingWorker = false;
 let curWidth = 640;
 let curHeight = 480;
@@ -129,7 +128,20 @@ musicPlayer.setMasterVolume(Number(volInput.value) / 100);
 const urlParams = new URLSearchParams(location.search);
 const fastSim = urlParams.get('fastsim') !== '0';
 const requestedRate = urlParams.get('simfps');
-const simRate = requestedRate === '0' ? 0 : requestedRate === '60' ? 60 : 30;
+let simRate = 20;
+try { if (localStorage.getItem('i76-simfps') === '30') simRate = 30; } catch {}
+if (['0', '20', '30', '60'].includes(requestedRate)) simRate = Number(requestedRate);
+const simButton = document.getElementById('btn-sim-rate');
+function updateSimButton() {
+  simButton.textContent = simRate === 20 ? "Sim: '97 20Hz" : simRate ? `Sim: ${simRate}Hz` : 'Sim: Free';
+}
+updateSimButton();
+simButton.onclick = () => {
+  simRate = simRate === 20 ? 30 : 20;
+  try { localStorage.setItem('i76-simfps', String(simRate)); } catch {}
+  updateSimButton();
+  simFrameTimes.length = 0;
+};
 const initialHdMode = urlParams.get('mode') || (urlParams.get('hd') === '1' ? 'hd' : 'classic');
 const initialRenderStyle = urlParams.get('style') || 'cinema';
 const initialLighting = urlParams.get('light') || 'mission';
@@ -301,7 +313,25 @@ function enqueue(kind, a, b, c) {
 function flushToWorker() {
   if (!waitingWorker || paused || ended) return;
   waitingWorker = false;
-  const nowMs = Math.max(1, Math.floor(performance.now() - simBaseMs - simPausedMs));
+  // Accumulate fractional milliseconds before rounding for the integer Win32
+  // clock. A driving frame can yield several times while polling input.
+  const wake = performance.now();
+  if (drivingPeriod) {
+    if (polls === 0) {
+      guestMs += drivingPeriod;
+      lastStep = wake;
+    } else if (polls > 1 && wake - lastStep >= drivingPeriod) {
+      // A blocking guest timer may keep polling without presenting. Give
+      // it a tick only after a full period, never once per polling yield.
+      guestMs += drivingPeriod;
+      lastStep = deadline = wake;
+    }
+  } else {
+    guestMs += wake - lastWake;
+  }
+  polls++;
+  lastWake = wake;
+  const nowMs = Math.max(1, Math.round(guestMs));
   if (escapeStage === 1) {
     const esc = KEY_MAP.Escape;
     enqueue(1, esc[0], esc[1] | (esc[2] << 16), 1);
@@ -670,12 +700,11 @@ btnPause.onclick = () => {
     releaseAllInputs();
     clearTimeout(pacingTimer);
     deadline = 0;
-    pauseStartMs = performance.now();
     if (audioUnlocked) audioOut.setPaused(true);
     musicWasPlaying = musicPlayer.getState().playing;
     if (musicWasPlaying) musicPlayer.pause();
   } else {
-    simPausedMs += performance.now() - pauseStartMs;
+    lastWake = lastStep = performance.now();
     if (audioUnlocked) audioOut.setPaused(false);
     if (musicWasPlaying) musicPlayer.resume();
     musicWasPlaying = false;
@@ -707,7 +736,7 @@ worker.onmessage = ({ data }) => {
   } else if (data.kind === 'load') {
     statusEl.textContent = `Loading assets ${data.loaded}/${data.total}…`;
   } else if (data.kind === 'ready') {
-    simBaseMs = performance.now();
+    lastWake = performance.now();
     window.playableState.ready = true;
     window.playableState.recomp = data.recomp || null;
     statusEl.textContent = data.recomp
@@ -750,7 +779,13 @@ worker.onmessage = ({ data }) => {
       recordSimFrame(nowWall);
       if (escapeStage === -1 && !data.fastSimActive) escapeStage = 1;
     }
+    if (data.hasFrame) {
+      drivingPeriod = simRate && data.hdScene?.active3d && !hasGdiMenu
+        ? 1000 / simRate : 0;
+      polls = 0;
+    }
     if (data.hdScene) {
+      data.hdScene.simPeriodMs = drivingPeriod;
       hdController.onSceneFrame(data.hdScene, nowWall);
       controls.setDrivingLegend(Boolean(data.hdScene.active3d));
     } else if (data.media) {
@@ -780,11 +815,12 @@ worker.onmessage = ({ data }) => {
     if (!data.hasFrame || !simRate) {
       flushChannel.port2.postMessage(null);
     } else {
-      const rate = data.hdScene?.active3d && !hasGdiMenu ? simRate : 60;
-      const period = 1000 / rate;
-      if (!deadline || rate !== lastRate) deadline = nowWall;
-      lastRate = rate;
-      deadline = Math.max(nowWall, deadline + period);
+      const period = drivingPeriod || 1000 / 60;
+      // Recover short scheduling stalls without stretching the virtual step.
+      // Re-anchor after suspension or a long load to avoid a catch-up burst.
+      if (!deadline || nowWall - deadline > 250 || (!drivingPeriod && deadline < nowWall - period))
+        deadline = nowWall;
+      deadline += period;
       const wait = deadline - performance.now();
       if (wait > 0) pacingTimer = setTimeout(flushToWorker, wait);
       else flushChannel.port2.postMessage(null);

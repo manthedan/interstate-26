@@ -92,6 +92,26 @@ function game() {
   assert.equal(g.producer.getMeter().underruns, 0);
 }
 
+// One second per rate, switching without resetting the producer or worklet.
+{
+  const g = game();
+  let ms = 0;
+  g.tick(ms, 0.5);
+  for (const hz of [20, 30, 20]) {
+    const before = g.mixed();
+    for (let i = 0; i < hz; i++) {
+      const frames = 44100 / hz;
+      assert(g.render(frames)[0].every(x => x === 0.5));
+      ms += 1000 / hz;
+      g.tick(Math.round(ms), 0.5);
+      g.tick(Math.round(ms), 0.5); // intermediate poll
+      assert.equal(g.mixed() - before, (i + 1) * frames);
+    }
+  }
+  assert.equal(g.producer.getMeter().underruns, 0);
+  assert.equal(g.producer.getMeter().overruns, 0);
+}
+
 // A delayed first unlock should hear the current scene.
 {
   const g = game();
