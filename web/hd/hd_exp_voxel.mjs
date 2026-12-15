@@ -1,5 +1,3 @@
-// Brick & Dust '76. Mission models and texture samples come from the
-// current BYO archive. The guest remains authoritative for motion and combat.
 import { createVfx, FX } from './hd_vfx.mjs';
 
 const finishes = { paint: 1, chrome: 2, glass: 3, emissive: 4, rubber: 5 };

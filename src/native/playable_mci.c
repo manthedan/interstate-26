@@ -1,8 +1,4 @@
-/* The locked header's MP3 glob trips -Wcomment. */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wcomment"
 #include "playable_mci.h"
-#pragma GCC diagnostic pop
 #include "playable_vfs.h"
 #include <stdio.h>
 #include <stdlib.h>

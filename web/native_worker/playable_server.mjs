@@ -153,36 +153,30 @@ if (drop && picker) {
     location.href = next.toString();
   };
   const btnChange = document.getElementById('btn-change-game');
-  const btnRetry = document.getElementById('retry');
   if (btnChange) btnChange.onclick = clearGameAndReload;
-  if (btnRetry) btnRetry.onclick = clearGameAndReload;
+
   try {
-    const res = await fetch('/dev-assets/manifest.json', { cache: 'no-store' });
-    if (res.ok) {
-      const manifest = await res.json();
-      const games = manifest.games || [];
-      if (games.length) {
-        const autoPkg = autoGame && games.find((g) => g.game === autoGame);
-        if (autoPkg) {
-          chooseDev(autoPkg);
-        } else {
-          notice.textContent = 'Dev server assets ready — click a game to launch, or drop a local GOG folder above:';
-          for (const pkg of games) {
-            const card = document.createElement('button');
-            card.type = 'button';
-            card.dataset.devGame = pkg.game;
-            const detail = document.createElement('small');
-            const mb = (pkg.preloadBytes / 1e6).toFixed(0);
-            detail.textContent = \`Dev server · \${mb} MB preload · \${pkg.musicTracks} MP3 tracks · skips FMVs unless ?movies=1\`;
-            card.append(\`Play \${pkg.label}\`, detail);
-            card.onclick = () => chooseDev(pkg);
-            picker.append(card);
-          }
-        }
+    const res = await fetch('/dev-assets/manifest.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw Error('HTTP ' + res.status);
+    const { games = [] } = await res.json();
+    if (!drop.revision && games.length) {
+      const autoPkg = autoGame && games.find(g => g.game === autoGame);
+      notice.textContent = 'Choose a game or drop a local GOG folder above.';
+      for (const pkg of games) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.dataset.devGame = pkg.game;
+        const detail = document.createElement('small');
+        const mb = (pkg.preloadBytes / 1e6).toFixed(0);
+        detail.textContent = \`Dev server · \${mb} MB preload · \${pkg.musicTracks} MP3 tracks · skips FMVs unless ?movies=1\`;
+        card.append(\`Play \${pkg.label}\`, detail);
+        card.onclick = () => chooseDev(pkg);
+        picker.append(card);
       }
+      if (autoPkg) chooseDev(autoPkg);
     }
   } catch (err) {
-    console.warn('Dev assets manifest unavailable:', err);
+    if (!drop.revision) notice.textContent = 'Dev assets unavailable. Open a local folder or reload to retry.';
   }
 }
 `;

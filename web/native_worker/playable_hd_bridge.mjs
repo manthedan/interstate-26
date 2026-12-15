@@ -1,7 +1,3 @@
-// Phase 4B HD Remaster Controller: bridges live GuestMem 3D scenes, I'76 ZFS/TER/GEO
-// assets, drop-in Blender .glb/.png/.webm packs, dual WebGPU+WebGL2 PBR renderer,
-// 60/120+ FPS SLERP interpolation, Split 97/HD wipe, and Retro-'76 Vector HUD.
-
 async function importHd(name) {
   try {
     return await import(`./hd/${name}`);
@@ -112,13 +108,16 @@ export function createHdController({
   initialLighting = 'mission',
   initialFleetMode = 'enhanced',
   onLog = () => {},
+  onNotice = onLog,
+  saveSetting = () => {},
   onStateChange = () => {},
 }) {
   let viewMode = VIEW_MODES.includes(initialMode) ? initialMode : 'classic';
   let renderStyle = RENDER_STYLES.includes(initialRenderStyle) ? initialRenderStyle : 'cinema';
   let lightingPreset = LIGHTING_PRESETS.includes(initialLighting) ? initialLighting : 'mission';
   let fleetMode = FLEETS.includes(initialFleetMode) ? initialFleetMode : 'enhanced';
-  let customPackFiles = [];
+  let packRequest, modeRequest = 0, styleRequest = 0;
+  let validStyle = 'cinema', validating = false;
   let hudStyle = 'hd';
   let splitRatio = 0.5;
   let draggingSplit = false;
@@ -243,7 +242,7 @@ export function createHdController({
     if (btnHdPack) {
       const p = state.packStats;
       const count = p.models + p.textures + p.movies;
-      btnHdPack.textContent = count > 0 ? `HD Pack (${count})` : 'Load HD Pack';
+      btnHdPack.textContent = packRequest ? 'Loading… Cancel' : count > 0 ? `HD Pack (${count})` : 'Load HD Pack';
       btnHdPack.classList.toggle('active', count > 0);
     }
   }
@@ -288,11 +287,12 @@ export function createHdController({
     switch (phase) {
       case 'ready': return true;
       case 'initializing': return initialization;
-      case 'error':
+      case 'error': phase = 'idle'; break;
       case 'destroyed': return false;
       case 'idle': break;
       default: throw new Error('Unknown renderer phase ' + phase);
     }
+    state.error = null;
     phase = nextRenderer(phase, 'init');
     initialization = (async () => {
       try {
@@ -316,7 +316,7 @@ export function createHdController({
           interpolator.setMultiplayer?.(mpActive, mpRttMs);
         }
         if (!renderer && hdCanvas) {
-          const created = await rendMod.createHdRenderer(hdCanvas, { preferWebGpu: true });
+          const created = await rendMod.createHdRenderer(hdCanvas, { preferWebGpu: true, onLog });
           if (destroyed()) {
             created.destroy();
             return false;
@@ -341,7 +341,8 @@ export function createHdController({
         if (destroyed()) return false;
         phase = nextRenderer(phase, 'fail');
         state.error = String(err?.message || err);
-        onLog(`HD Remaster init failed: ${state.error}`);
+        renderer?.destroy();
+        renderer = null;
         onStateChange({ ...state });
         return false;
       }
@@ -410,12 +411,9 @@ export function createHdController({
             archive.addLoose(row.path, bytes);
           }
         }
-        if (pkg.remasterFiles?.length) {
-          customPackFiles = Array.from(pkg.remasterFiles);
-          await pack.loadEntries(customPackFiles);
-          if (destroyed()) return pack.clear();
-          state.packStats = pack.getStats();
-          syncButtons();
+        if (pkg.remasterFiles?.length && !packRequest && !customPack) {
+          await loadPackFiles(pkg.remasterFiles);
+          if (destroyed()) return;
         }
         state.archiveReady = true;
         if (renderer) renderer.setAssets(archive, pack);
@@ -539,14 +537,31 @@ export function createHdController({
     renderer.resize(cssW, cssH, dpr);
 
     const sampled = interpolator.sample(now) || latestScene;
-    renderer.render(sampled, now, {
+    const options = {
       split: viewMode === 'split',
       style: renderStyle,
       fleetMode,
       lightingPreset,
       bloom: true,
       biome: true,
-    });
+    };
+    if (validating) return;
+    if (renderStyle !== validStyle) {
+      const id = styleRequest;
+      validating = true;
+      renderer.validateStyle(sampled, now, options).then(() => {
+        if (id === styleRequest) validStyle = options.style;
+      }, () => {
+        if (destroyed() || id !== styleRequest) return;
+        renderStyle = state.renderStyle = validStyle;
+        toastState = null;
+        syncButtons();
+        onNotice('Style unavailable. Restored ' + STYLE_NAMES[validStyle] + '.');
+        onStateChange({ ...state });
+      }).finally(() => { if (id === styleRequest) validating = false; });
+      return;
+    }
+    renderer.render(sampled, now, options);
     const hdStats = renderer.getStats();
     hud.render({
       width: hdStats.width,
@@ -568,13 +583,25 @@ export function createHdController({
 
   async function setViewMode(nextMode) {
     if (destroyed() || !VIEW_MODES.includes(nextMode)) return;
+    if (nextMode === 'classic' && validating) {
+      styleRequest++;
+      validating = false;
+      renderStyle = state.renderStyle = validStyle;
+    }
+    const id = ++modeRequest;
     viewMode = nextMode;
     draggingSplit = false;
     syncButtons();
     present();
     if (viewMode !== 'classic') {
       const ok = await ensureInitialized();
-      if (destroyed() || viewMode !== nextMode) return;
+      if (destroyed() || id !== modeRequest) return;
+      if (!ok) {
+        viewMode = 'classic';
+        syncButtons();
+        present();
+        onNotice('HD unavailable. Restored Classic. Try again.');
+      }
       if (ok && latestScene?.missionPath) ensureMissionLoaded(latestScene.missionPath);
       if (ok && !rafId) rafId = requestAnimationFrame(renderLoop);
     }
@@ -593,6 +620,8 @@ export function createHdController({
       return;
     }
     if (!CORE_STYLES.includes(next)) state.labsEnabled = true;
+    styleRequest++;
+    validating = false;
     renderStyle = state.renderStyle = next;
     showToast('STYLE · ' + STYLE_NAMES[next].toUpperCase());
     syncButtons();
@@ -607,7 +636,8 @@ export function createHdController({
   function setLabsEnabled(enabled) {
     if (destroyed()) return;
     state.labsEnabled = Boolean(enabled);
-    try { localStorage.setItem('i76-labs', String(state.labsEnabled)); } catch {}
+    saveSetting('i76-labs', String(state.labsEnabled));
+    if (!state.labsEnabled && !CORE_STYLES.includes(validStyle)) validStyle = 'cinema';
     if (!state.labsEnabled && !CORE_STYLES.includes(renderStyle)) return setRenderStyle('cinema');
     syncButtons();
     onStateChange({ ...state });
@@ -617,7 +647,7 @@ export function createHdController({
     if (destroyed()) return;
     if (mode !== 'modern' && mode !== 'classic') return;
     state.cameraMode = mode;
-    try { localStorage.setItem('i76-camera', mode); } catch {}
+    saveSetting('i76-camera', mode);
     renderer?.setCameraMode?.(mode);
     syncButtons();
     onStateChange({ ...state });
@@ -662,29 +692,10 @@ export function createHdController({
     onStateChange({ ...state });
   }
 
-  async function rebuildActivePack() {
-    await ensureInitialized();
-    if (destroyed() || !pack) return state.packStats;
-    pack.clear();
-    if (customPackFiles.length) {
-      await pack.loadEntries(customPackFiles);
-      if (destroyed()) {
-        pack.clear();
-        return state.packStats;
-      }
-    }
-    state.packStats = pack.getStats();
-    if (renderer && archive) renderer.setAssets(archive, pack);
-    present();
-    syncButtons();
-    onStateChange({ ...state });
-    return state.packStats;
-  }
-
   async function setFleetMode(next) {
     if (destroyed() || !FLEETS.includes(next)) return;
     fleetMode = state.fleetMode = next;
-    try { localStorage.setItem('i76-fleet', next); } catch {}
+    saveSetting('i76-fleet', next);
     showToast('FLEET · ' + (next === 'enhanced' ? 'ENHANCED STOCK' : next.toUpperCase()));
     syncButtons();
     onStateChange({ ...state });
@@ -695,14 +706,63 @@ export function createHdController({
     return setFleetMode(FLEETS[(FLEETS.indexOf(fleetMode) + 1) % FLEETS.length]);
   }
 
-  async function loadPackFiles(fileEntries) {
-    await ensureInitialized();
-    if (destroyed() || !pack) return state.packStats;
-    customPackFiles = Array.from(fileEntries || []);
-    const stats = await rebuildActivePack();
-    const total = stats.models + stats.textures + stats.movies;
-    if (total > 0) showToast(`HD PACK LOADED (${total})`, 'CUSTOM MODELS · TEXTURES · MOVIES');
-    return stats;
+  let customPack = false;
+  function cancelPack() {
+    packRequest?.abort();
+    packRequest = null;
+    syncButtons();
+  }
+  async function loadPackFiles(entries) {
+    if (destroyed()) return state.packStats;
+    packRequest?.abort();
+    const request = packRequest = new AbortController();
+    const { signal } = request;
+    onNotice('');
+    syncButtons();
+    const timer = setTimeout(() => {
+      if (signal.aborted) return;
+      cancelPack();
+      onNotice('Pack timed out. Previous assets kept.');
+    }, 60000);
+    let candidate;
+    try {
+      const files = typeof entries === 'function' ? await entries(signal) : entries;
+      if (signal.aborted) return state.packStats;
+      const { createRemasterPack } = await importHd('hd_pack_loader.mjs');
+      if (signal.aborted) return state.packStats;
+      candidate = createRemasterPack();
+      signal.addEventListener('abort', () => candidate.clear(), { once: true });
+      const errors = await candidate.loadEntries(files);
+      if (signal.aborted) return state.packStats;
+      const stats = candidate.getStats();
+      const total = stats.models + stats.textures + stats.movies;
+      if (errors.length || !total) throw new Error(errors[0]?.message || 'No supported files');
+      try { renderer?.setAssets(archive, candidate); }
+      catch (err) {
+        renderer.setAssets(archive, pack);
+        throw err;
+      }
+      const previous = pack;
+      pack = candidate;
+      customPack = true;
+      state.packStats = stats;
+      previous?.clear();
+      present();
+      onNotice(`HD pack loaded (${total})`);
+      onStateChange({ ...state });
+    } catch (err) {
+      if (!signal.aborted) {
+        candidate?.clear();
+        if (err.name !== 'AbortError') onNotice('Pack unchanged: ' + err.message);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (packRequest === request) {
+        packRequest = null;
+        syncButtons();
+      }
+    }
+    return state.packStats;
   }
 
   function setPaused(p) {
@@ -774,7 +834,6 @@ export function createHdController({
     return false;
   }
 
-  // Interactive draggable vertical wipe divider in Split 97/HD mode!
   function handleSplitPointer(e, type) {
     if (viewMode !== 'split' || !state.renderingHd || !hdHudCanvas) return false;
     const r = hdHudCanvas.getBoundingClientRect();
@@ -830,19 +889,22 @@ export function createHdController({
   if (btnFleet) btnFleet.onclick = () => cycleFleetMode();
   if (btnHudStyle) btnHudStyle.onclick = () => cycleHudStyle();
   if (btnHdPack && inputHdPack) {
-    btnHdPack.onclick = async () => {
-      if (window.showDirectoryPicker) {
-        try {
-          const { readDirectoryHandle } = await import('./playable_intake.mjs');
-          const handle = await window.showDirectoryPicker({ mode: 'read' });
-          const entries = await readDirectoryHandle(handle);
-          await loadPackFiles(entries);
-          return;
-        } catch (err) {
-          if (err?.name === 'AbortError') return;
+    btnHdPack.onclick = () => {
+      if (packRequest) return cancelPack();
+      if (!window.showDirectoryPicker) return inputHdPack.click();
+      return loadPackFiles(async signal => {
+        let handle;
+        try { handle = await window.showDirectoryPicker({ mode: 'read' }); }
+        catch (err) {
+          if (err.name !== 'AbortError' && !signal.aborted) {
+            cancelPack();
+            inputHdPack.click();
+          }
+          throw err;
         }
-      }
-      inputHdPack.click();
+        const { readDirectoryHandle } = await import('./playable_intake.mjs');
+        return readDirectoryHandle(handle, signal);
+      });
     };
     inputHdPack.onchange = async () => {
       const files = Array.from(inputHdPack.files || []);
@@ -909,6 +971,7 @@ export function createHdController({
     getState: () => ({ ...state }),
     destroy() {
       if (destroyed()) return;
+      packRequest?.abort();
       phase = nextRenderer(phase, 'destroy');
       surface = 'menu';
       state.mapPending = 0;

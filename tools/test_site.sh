@@ -3,12 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 site=${1:-dist}
 shopt -s globstar
+python3 -B - "$site" <<'PYTHON'
+from pathlib import Path
+import sys
+sys.path.insert(0, 'tools/lift')
+from build_static_site import audit_output
+audit_output(Path(sys.argv[1]))
+PYTHON
 # Exercise the shipped module graph, including the external pack loader.
 node --input-type=module - "$site" <<'JS'
+import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-for (const name of ['hd_renderer', 'hd_hud', 'hd_pack_loader', 'hd_stock_enhance']) {
-  await import(pathToFileURL(resolve(process.argv[2], 'hd', name + '.mjs')));
+const hd = resolve(process.argv[2], 'hd');
+for (const name of readdirSync(hd)) {
+  if (name.endsWith('.mjs')) await import(pathToFileURL(resolve(hd, name)));
 }
 JS
 for file in **/*.mjs; do node --check "$file"; done

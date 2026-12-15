@@ -1,12 +1,5 @@
 #ifndef I76_PLAYABLE_DISPATCH_H
 #define I76_PLAYABLE_DISPATCH_H
-/* Locked Phase 1 ABI — Slice 1B: Generic IAT + Synthetic COM Vtables +
- * Clean-Room CRT + General Win32 Platform.
- * Implemented by:
- *   - src/native/playable_dispatch.c
- *   - src/native/playable_crt.c
- *   - src/native/playable_win32.c
- */
 #include "playable_core.h"
 #include <stdint.h>
 
@@ -49,9 +42,6 @@ typedef struct PlayableRuntime {
     int exit_code;
 } PlayableRuntime;
 
-/* --------------------------------------------------------------------------
- * Generic (dll, symbol) IAT + Synthetic COM Vtable Dispatcher
- * -------------------------------------------------------------------------- */
 
 /* Import handler signature.
  * On entry: c->r[SP] points to the guest return address pushed by CALL;
@@ -128,9 +118,6 @@ uint32_t playable_invoke_guest_callback(
     Cpu *c, PlayableRuntime *rt, uint32_t fn_pc,
     const uint32_t *args, uint32_t argc, int is_stdcall);
 
-/* --------------------------------------------------------------------------
- * Clean-Room CRT (playable_crt.c) — ZERO msvcrt.dll dependency
- * -------------------------------------------------------------------------- */
 /* Seed standard C-locale CRT data exports into guest memory at `base` (4 KiB):
  *   __mb_cur_max (1), _pctype (ptr to 257-word table), _mbctype (257 zeros),
  *   _iob (640 bytes = 20 MSVC FILE structs), _adjust_fdiv (0), _acmdln (ptr),
@@ -142,17 +129,11 @@ void playable_crt_seed_data(
     uint32_t *out_adjust_fdiv, uint32_t *out_acmdln,
     uint32_t *out_strlookup_global);
 
-/* Register all msvcrt.dll and strlkup.dll functions on rt->dispatch. */
 void playable_crt_register(PlayableRuntime *rt);
 
-/* --------------------------------------------------------------------------
- * General Win32 Platform (playable_win32.c)
- * -------------------------------------------------------------------------- */
 PlayableWin32 *playable_win32_create(PlayableRuntime *rt);
 void playable_win32_destroy(PlayableWin32 *w);
 
-/* Register kernel32.dll, user32.dll, advapi32.dll, winmm.dll/win32.dll,
- * ole32.dll, imm32.dll, anet2.dll, and Phase-1 smackw32.dll stubs. */
 void playable_win32_register(PlayableRuntime *rt);
 
 /* Host / browser Worker input & clock push API */

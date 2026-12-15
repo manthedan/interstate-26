@@ -32,10 +32,24 @@
   .actions, #game-picker { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center }
   #btn-pick-folder { background:var(--amber); border-color:var(--amber); color:#211a10 }
   #btn-pick-folder:hover { background:#ffda8b }
-  #game-picker, #recomp-progress, #notice { margin:10px 5%; overflow-wrap:anywhere }
+  #feedback { height:168px; margin:0 4%; padding:12px 6px; overflow:auto; overflow-wrap:anywhere }
+  #game-picker { margin-top:8px }
+  #recomp-stage, #notice { height:4.5em; overflow:auto }
+  #notice:has(+ #game-picker:not([hidden]):not(:empty)) { height:auto }
+  #notice:has(~ #retry:not([hidden])) { height:calc(4.5em + 32px) }
+  #retry { min-width:14ch }
+  @media (prefers-reduced-motion:reduce) {
+    #recomp-bar:indeterminate { appearance:none; background:var(--line) }
+    #recomp-bar:indeterminate::-webkit-progress-value { background:none }
+  }
+  #drop-zone[inert] { opacity:.65 }
+  @media (max-width:490px) {
+    #feedback { height:224px }
+    .actions { min-height:94px; flex-direction:column; justify-content:flex-start }
+  }
   #game-picker button { flex:1; text-align:left; color:var(--amber); padding:11px 14px; min-width:min(200px,100%) }
   small { display:block; color:#d2c6b5; font-weight:400 }
-  #recomp-bar { display:block; width:100%; margin:8px auto }
+  #recomp-bar { display:block; width:100%; height:16px; margin:8px auto }
   footer a { color:var(--amber) }
   footer { padding:18px 20px 20px; color:#bfb5a3; font:12px/1.4 system-ui,sans-serif }
   #notice:empty, #game-picker:empty { display:none }
@@ -68,13 +82,15 @@
         <button id="btn-resume-folder" hidden>Resume Last Folder</button>
       </div>
     </section>
-    <div id="notice" role="status"></div>
-    <div id="game-picker" aria-label="Choose a game"></div>
-    <div id="recomp-progress" hidden>
-      <div id="recomp-stage" role="status"></div>
-      <progress id="recomp-bar" max="1" aria-labelledby="recomp-stage"></progress>
+    <div id="feedback">
+      <div id="notice" role="status"></div>
+      <div id="game-picker" aria-label="Choose a game"></div>
+      <div id="recomp-progress" hidden>
+        <div id="recomp-stage" role="status"></div>
+        <progress id="recomp-bar" max="1" aria-labelledby="recomp-stage"></progress>
+      </div>
+      <button id="retry" hidden>Change Game</button>
     </div>
-    <button id="retry" hidden>Change Game</button>
     <footer>Your GOG game files stay on this device.<br><a href="./THIRD-PARTY-LICENSES.txt">Licenses</a> · <a href="./runtime-source.zip">Runtime source</a></footer>
   </article>
 </main>
@@ -137,50 +153,88 @@
   const zone = byId('drop-zone'), picker = byId('game-picker'), notice = byId('notice')
   const input = byId('input-folder'), resume = byId('btn-resume-folder')
   const progressBox = byId('recomp-progress'), bar = byId('recomp-bar')
-  let busy = false, remembered, select
+  const retry = byId('retry'), pick = byId('btn-pick-folder')
+  let attempt, remembered, select, timer
+  function begin() {
+    attempt?.abort()
+    attempt = new AbortController()
+    zone.inert = true
+    picker.hidden = true
+    notice.textContent = ''
+    retry.hidden = false
+    retry.textContent = 'Cancel'
+    return attempt.signal
+  }
+  function reset(message = '') {
+    clearTimeout(timer)
+    attempt?.abort()
+    attempt = null
+    zone.inert = false
+    picker.hidden = false
+    progressBox.hidden = retry.hidden = true
+    notice.textContent = message
+    pick.focus()
+  }
   function progress(stage, fraction) {
+    clearTimeout(timer)
+    timer = setTimeout(() => fail(new Error('Loading timed out. Choose a folder to retry.')), 60000)
+    const starting = progressBox.hidden
     progressBox.hidden = false
     byId('recomp-stage').textContent = stage
     if (fraction == null) bar.removeAttribute('value')
     else bar.value = fraction
+    if (starting) retry.focus()
   }
   function fail(error) {
-    progressBox.hidden = true
-    notice.textContent = error.message || String(error)
-    byId('retry').hidden = false
+    reset()
+    picker.hidden = true
+    retry.textContent = 'Change Game'
+    // Keep worker stack traces out of the recovery notice.
+    const reason = (error.message || String(error)).split(/\n\s+at /, 1)[0]
+    notice.textContent = reason.includes('Failed to fetch') ? 'Download failed. Check your connection and try again.' : reason
+    retry.hidden = false
+    retry.focus()
   }
 
-  // Page integration: await playableDrop.selection before starting the worker.
+  // Page integration: await playableDrop.nextSelection() before starting the worker.
   // Forward compiler progress as (stage, fraction), then call ready() or fail(error).
   window.playableDrop = {
-    selection: new Promise(resolve => { select = resolve }),
+    async nextSelection() {
+      while (!queued) await new Promise(resolve => { select = resolve })
+      const next = queued
+      queued = null
+      return next
+    },
     choose, progress, fail,
+    get revision() { return revision },
     ready() {
+      clearTimeout(timer)
       byId('drop-overlay').hidden = true
       byId('player').hidden = false
       byId('screen').focus()
     },
   }
+  let revision = 0, queued
   function choose(pkg) {
-    busy = true
-    zone.hidden = true
-    picker.replaceChildren()
-    notice.textContent = ''
-    byId('retry').hidden = false
+    revision++
+    const signal = begin()
     progress(pkg.label + ' selected. Waiting for the local recompiler…')
-    select(pkg)
+    queued = { pkg, signal }
+    select?.()
   }
   async function scan(read, handle) {
-    if (busy) return
-    busy = true
-    picker.replaceChildren()
-    notice.textContent = ''
+    if (attempt || byId('drop-overlay').hidden) return
+    revision++
+    const signal = begin()
     progress('Scanning folder…')
     try {
-      const { packages, warnings } = collectFilesFromList(await read())
-      progressBox.hidden = true
+      const files = await read(signal)
+      if (signal.aborted) return
+      const { packages, warnings } = collectFilesFromList(files)
       if (packages.length && handle) await saveRememberedFolder(handle)
-      busy = false
+      if (signal.aborted) return
+      picker.replaceChildren()
+      reset()
       if (!packages.length) {
         notice.textContent = warnings[0]
         return
@@ -196,31 +250,29 @@
         picker.append(card)
       }
     } catch (error) {
-      busy = false
-      progressBox.hidden = true
-      notice.textContent = error.message
+      if (!signal.aborted) reset(error.message)
     }
   }
   byId('btn-pick-folder').onclick = async () => {
-    if (busy) return
+    if (attempt) return
     if (!window.showDirectoryPicker) return input.click()
     try {
       const handle = await window.showDirectoryPicker({ mode: 'read' })
-      scan(() => readDirectoryHandle(handle), handle)
+      scan(signal => readDirectoryHandle(handle, signal), handle)
     } catch (error) {
       if (error.name !== 'AbortError') input.click()
     }
   }
   input.onchange = () => {
-    const files = Array.from(input.files)
+    const files = input.files
+    if (files.length) scan(() => Array.from(files))
     input.value = ''
-    if (files.length) scan(() => files)
   }
   loadRememberedFolder().then(handle => {
     remembered = handle
     resume.hidden = !handle
   })
-  resume.onclick = () => scan(() => readDirectoryHandle(remembered))
+  resume.onclick = () => scan(signal => readDirectoryHandle(remembered, signal))
   window.ondragover = event => {
     event.preventDefault()
     zone.classList.add('dragover')
@@ -231,21 +283,30 @@
   window.ondrop = event => {
     event.preventDefault()
     zone.classList.remove('dragover')
-    scan(() => readDataTransfer(event.dataTransfer))
+    scan(signal => readDataTransfer(event.dataTransfer, signal))
   }
-  byId('btn-change-game').onclick = byId('retry').onclick = () => location.reload()
-  byId('btn-clear-cache').onclick = async () => {
+  retry.onclick = () => reset()
+  byId('btn-change-game').onclick = () => location.reload()
+  const clear = byId('btn-clear-cache')
+  clear.onclick = async () => {
+    if (clear.getAttribute('aria-busy') === 'true') return
+    clear.setAttribute('aria-busy', 'true')
+    clear.textContent = 'Clearing…'
+    const status = byId('status')
+    status.textContent = ''
     try {
-      await createRecompCache().clear()
-      if (typeof caches !== 'undefined') await caches.delete('i76-dev-assets-v1').catch(() => {})
-      const status = byId('status')
+      await createRecompCache().clear({ requireStorage: true })
+      if (typeof caches !== 'undefined') await caches.delete('i76-dev-assets-v1')
       status.textContent = 'Cache cleared'
       setTimeout(() => {
         if (status.textContent === 'Cache cleared')
           status.textContent = byId('btn-pause').getAttribute('aria-pressed') === 'true' ? 'Paused' : ''
       }, 3000)
     } catch (error) {
-      byId('status').textContent = error.message
+      status.textContent = 'Cache clear incomplete: ' + error.message
+    } finally {
+      clear.textContent = 'Clear Cache'
+      clear.removeAttribute('aria-busy')
     }
   }
 </script>

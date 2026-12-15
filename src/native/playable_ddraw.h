@@ -1,15 +1,5 @@
 #ifndef I76_PLAYABLE_DDRAW_H
 #define I76_PLAYABLE_DDRAW_H
-/* Locked Phase 1 ABI — Slice 1D: Native DirectDraw + Minimal GDI Presenter.
- * Implemented by:
- *   - src/native/playable_ddraw.c
- *   - web/native_worker/playable_display.mjs
- *
- * Uses playable_dispatch.h synthetic COM vtables for IDirectDraw,
- * IDirectDrawSurface, IDirectDrawPalette, IDirectDrawClipper — zero hardcoded
- * Nitro call-site PCs so nitro.exe, NITSHELL.DLL, i76.exe, and i76shell.dll
- * share the exact same graphics stack.
- */
 #include "playable_dispatch.h"
 #include <stdint.h>
 

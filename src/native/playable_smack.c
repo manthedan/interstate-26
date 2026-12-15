@@ -370,7 +370,7 @@ static int dispatch(Cpu *c, PlayableRuntime *rt, const char *dll, const char *sy
             return 1;
         }
     }
-    /* Preserve Phase 1 stack cleanup for the remaining RAD exports. */
+    /* Preserve stack cleanup for the remaining RAD exports. */
     static const uint8_t args[] = {
         [1] = 2, [4] = 1, [8] = 2, [9] = 1, [10] = 8, [11] = 9, [12] = 4, [13] = 3,
         [15] = 1, [16] = 1, [20] = 2, [22] = 6, [24] = 2, [26] = 3, [27] = 2,

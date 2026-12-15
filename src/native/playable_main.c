@@ -1,8 +1,3 @@
-/* I76_PLAYABLE unified cold-boot launcher (native Linux CLI + Emscripten WASM).
- * Loads PE32 images (nitro.exe + nitshell.dll, or i76.exe + i76shell.dll)
- * directly from user-supplied GOG assets — zero wire.bin, zero msvcrt.dll,
- * zero memory captures, zero parity-lab micro-allowlists.
- */
 #define _POSIX_C_SOURCE 200809L
 #include "playable_core.h"
 #include "playable_dispatch.h"
@@ -81,10 +76,6 @@ static int stricmp_ascii(const char *a, const char *b) {
     return tolower((unsigned char)*a) - tolower((unsigned char)*b);
 }
 
-/* --------------------------------------------------------------------------
- * Generic PE32 loader: maps headers + sections into GuestMem and binds EVERY
- * data & function import dynamically via playable_iat_bind().
- * -------------------------------------------------------------------------- */
 static int pe_bind_data_import(const char *dll_l, const char *sym, uint32_t *out_addr) {
     if (!strcmp(dll_l, "msvcrt.dll")) {
         if (!strcmp(sym, "__mb_cur_max")) { *out_addr = g_crt_mb_cur_max; return 1; }
@@ -175,7 +166,6 @@ static int load_pe_into_guest(LoadedPe *out, const char *win_path, const char *n
     free(raw);
     raw = NULL;
 
-    /* Copy full mapped image into GuestMem */
     g_seed(&g_mem, img_base, img, img_size);
 
     /* Both the descriptor list and each thunk list need a terminator. */
@@ -274,9 +264,6 @@ static uint32_t pe_find_export(const LoadedPe *pe, const char *proc_name) {
     return 0;
 }
 
-/* --------------------------------------------------------------------------
- * Unified lifted + fallback + synthetic IAT/COM dispatcher
- * -------------------------------------------------------------------------- */
 /* Optional browser-compiled module of caller-clean software draw functions.
  * Keep guest memory and the normal EXE/DLL ABI untouched. */
 static PlayableHasLiftedFn raster_has;
@@ -406,9 +393,6 @@ void n_indirect(Cpu *c, uint32_t site, uint32_t target) {
     n_call(c, target);
 }
 
-/* --------------------------------------------------------------------------
- * Dynamic module loading hook for LoadLibraryA / GetProcAddress
- * -------------------------------------------------------------------------- */
 static uint32_t on_load_library(void *user, const char *dll_name) {
     (void)user;
     if (!dll_name || !*dll_name) return 0;
@@ -456,9 +440,6 @@ static uint32_t on_get_proc_address(void *user, uint32_t hmodule, const char *pr
     return 0;
 }
 
-/* --------------------------------------------------------------------------
- * Browser Worker vs Native CLI Frame Yield & Lifecycle
- * -------------------------------------------------------------------------- */
 static uint32_t g_yield_count = 0;
 #ifndef __EMSCRIPTEN__
 static uint32_t g_present_count = 0;
@@ -664,7 +645,6 @@ static int playable_runtime_init(const char *base_dir, const char *overlay_dir, 
         return 0;
     }
 
-    /* Seed clean-room CRT data exports (ZERO msvcrt.dll!) */
     playable_crt_seed_data(&g_mem, PLAYABLE_CRT_DATA_BASE,
         &g_crt_mb_cur_max, &g_crt_pctype, &g_crt_mbctype, &g_crt_iob,
         &g_crt_adjust_fdiv, &g_crt_acmdln, &g_crt_strlookup_global);
@@ -673,8 +653,7 @@ static int playable_runtime_init(const char *base_dir, const char *overlay_dir, 
     g_put_u32(&g_mem, g_boot_fmode, 0u);
     g_put_u32(&g_mem, g_boot_commode, 0u);
 
-    /* Register all subsystems on the generic (dll, symbol) + COM dispatcher.
-     * Register smack, mci, and anet AFTER win32 so they override Phase 1 stubs cleanly. */
+    /* Register Win32 first so the media and network handlers replace its stubs. */
     playable_crt_register(&g_rt);
     playable_win32_register(&g_rt);
     playable_vfs_register(&g_rt);

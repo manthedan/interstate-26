@@ -20,10 +20,7 @@ function indexedBackend(idb, name, profile) {
         const store = request.result.createObjectStore('entries', { keyPath: ['profile', 'key'] })
         store.createIndex('profile', 'profile')
       }
-      request.onerror = () => {
-        opening = undefined
-        reject(request.error)
-      }
+      request.onerror = () => reject(request.error)
       request.onsuccess = () => {
         const db = request.result
         db.onversionchange = () => {
@@ -32,6 +29,10 @@ function indexedBackend(idb, name, profile) {
         }
         resolve(db)
       }
+    }).catch(error => {
+      // A synchronous denial must be retryable too.
+      opening = undefined
+      throw error
     })
   }
 
@@ -110,7 +111,6 @@ function overlayPath(root, path) {
   return root.replace(/\/+$/, '') + '/' + relative(path)
 }
 
-// Hydrate a fresh MEMFS overlay before starting guest code.
 export function hydrateToEmscriptenFS(fs, overlayRoot, snapshot, addTombstoneFn) {
   for (const [path, bytes] of snapshot.files) {
     const full = overlayPath(overlayRoot, path)
@@ -123,7 +123,7 @@ export function hydrateToEmscriptenFS(fs, overlayRoot, snapshot, addTombstoneFn)
 // Snapshot synchronously at fflush/close, before another guest operation can
 // mutate MEMFS. Serialize each path independently and retain only its newest
 // pending change. Callers can await onDirty.flush() at a checkpoint.
-export function attachDirtySync(fs, overlayRoot, store) {
+export function attachDirtySync(fs, overlayRoot, store, onError = () => {}) {
   const active = new Map()
   const pending = new Map()
   const failures = new Map()
@@ -158,7 +158,7 @@ export function attachDirtySync(fs, overlayRoot, store) {
       const task = Promise.resolve().then(() => drain(key))
       active.set(key, task)
       // C callbacks cannot consume promises. Keep failures visible there too.
-      task.catch(error => console.error('Overlay persistence failed', path, error))
+      task.catch(error => onError(error, path))
     }
     return active.get(key)
   }

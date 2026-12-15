@@ -1,4 +1,3 @@
-// Editable keyboard controls & presets for Interstate '76 (Laptop WASD + Classic 1997).
 // Remapping activates during 3D driving so 2D menus and text entry keep normal typing.
 
 const STORAGE_KEY = 'i76-controls-v1';
@@ -123,8 +122,9 @@ function loadSavedConfig() {
 
 function saveConfig(config) {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(config));
-  } catch {}
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    return true;
+  } catch { return false; }
 }
 
 export function nextBinding(modal, event, action) {
@@ -150,7 +150,6 @@ export function createControlsController({
   let config = loadSavedConfig();
   let codeToAction = new Map();
   let cameraIdx = 0;
-  // Closed, browsing bindings, or capturing a specific action.
   let modal = 'closed';
 
   function rebuildIndex() {
@@ -214,7 +213,9 @@ export function createControlsController({
   }
 
   function commitConfig() {
-    saveConfig(config);
+    const saved = saveConfig(config);
+    const notice = overlay?.querySelector('#i76-persistence');
+    if (notice) notice.textContent = saved ? 'Settings saved.' : 'Storage denied. Session only.';
     rebuildIndex();
     updateHudLegend();
     renderModal();
@@ -278,7 +279,6 @@ export function createControlsController({
     };
   }
 
-  // Optional DOM UI (skipped in headless Node unit tests).
   let btnOpen = null;
   let overlay = null;
   let listEl = null;
@@ -308,6 +308,7 @@ export function createControlsController({
       }
       #i76-ctrl-head h2 { margin: 0; font: 800 18px/1.2 system-ui, sans-serif; color: #ffbd55; }
       #i76-ctrl-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+      #i76-persistence { display:block; min-height:1.5em; color:#ffbd55 }
       #i76-ctrl-note { color: #bfb5a3; font-size: 12px; margin: 0 0 12px; }
       #i76-ctrl-grid {
         display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: 8px;
@@ -371,6 +372,7 @@ export function createControlsController({
     overlay.hidden = false;
     renderModal();
     onOpen?.();
+    overlay.querySelector('#i76-ctrl-modal').scrollTop = 0;
     overlay.querySelector('#i76-ctrl-close').focus({ preventScroll: true });
   }
 
@@ -439,7 +441,7 @@ export function createControlsController({
           <button type="button" id="i76-ctrl-reset">Reset Preset</button>
         </div>
         <label><input id="i76-auto-reverse" type="checkbox"> 2026 Arcade Auto-Reverse (S brakes then backs up)</label>
-        <p id="i76-ctrl-note">Click any action to rebind. Remapping applies during 3D driving; 2D menus and text fields always type normally. Settings save automatically.</p>
+        <p id="i76-ctrl-note">Click any action to rebind. Remapping applies during 3D driving; 2D menus and text fields always type normally. <strong id="i76-persistence" role="status">Settings save automatically.</strong></p>
         <div id="i76-ctrl-grid"></div>
       </div>
     `;

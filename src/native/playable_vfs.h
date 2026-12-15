@@ -1,19 +1,7 @@
 #ifndef I76_PLAYABLE_VFS_H
 #define I76_PLAYABLE_VFS_H
-/* Locked Phase 1 ABI — Slice 1C: Writable Two-Layer Overlay VFS + Persistence.
- * Implemented by:
- *   - src/native/playable_vfs.c
- *   - web/native_worker/playable_idb.mjs
- *
- * Layering model:
- *   - base_dir    (read-only, e.g. "/assets"): user's GOG app/ files, NEVER mutated.
- *   - overlay_dir (writable,  e.g. "/overlay"): profiles, options, .vcf loadouts,
- *                 campaign saves, temp files.
- *   - Deleting a base file creates an in-memory & overlay tombstone so subsequent
- *     opens/FindFirstFileA report it absent without touching base_dir.
- *   - Windows paths ("C:\\I76\\foo", "D:\\smk\\bar", "addon\\vehscn.vcf", relative)
- *     normalize cleanly and resolve case-insensitively across overlay then base.
- */
+/* Resolve Windows paths case-insensitively, overlay first. Tombstones hide deleted
+ * base files from opens and FindFirstFileA without mutating the install. */
 #include "playable_dispatch.h"
 #include <stddef.h>
 #include <stdint.h>

@@ -889,7 +889,7 @@ ${film}
   };
 }
 
-async function webgpu(canvas, device) {
+async function webgpu(canvas, device, onLog) {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const module = device.createShaderModule({
     code: `
@@ -1131,7 +1131,7 @@ ${film}
             this.source = canvas;
           }
         } catch (error) {
-          if (this.token === token) console.warn('Rear view unavailable', error);
+          if (this.token === token) onLog(`Rear view unavailable: ${error}`);
         } finally {
           this.busy = false;
         }
@@ -1535,18 +1535,18 @@ function cameraBlock(a, camera, sky, time, w, h, ox, oz, muzzle) {
   a[66] = oz;
 }
 
-export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
+export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = () => {} } = {}) {
   let api, device;
   if (preferWebGpu && navigator.gpu) {
     try {
       const adapter = await navigator.gpu.requestAdapter();
       if (adapter) {
         device = await adapter.requestDevice();
-        api = await webgpu(canvas, device);
+        api = await webgpu(canvas, device, onLog);
       }
     } catch (error) {
       device?.destroy();
-      console.warn('WebGPU unavailable, trying WebGL2', error);
+      onLog(`WebGPU unavailable, trying WebGL2: ${error}`);
     }
   }
   api ??= webgl(canvas);
@@ -1731,7 +1731,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
           if (token === generation) textures.set(image, api.texture(bitmap));
           bitmap.close();
         })
-        .catch((error) => console.warn('Cannot decode HD texture', name, error));
+        .catch((error) => onLog(`Cannot decode HD texture ${name}: ${error}`));
       return white;
     }
     const resource = api.texture(image.bitmap ?? image);
@@ -2067,6 +2067,16 @@ export async function createHdRenderer(canvas, { preferWebGpu = true } = {}) {
   }
   return {
     backend: api.backend,
+    // Labs pipelines are created lazily during the first draw. WebGPU
+    // reports shader validation failures asynchronously, after submission.
+    async validateStyle(scene, now, options) {
+      if (api.backend !== 'webgpu') return this.render(scene, now, options);
+      device.pushErrorScope('validation');
+      let error;
+      try { this.render(scene, now, options); }
+      finally { error = await device.popErrorScope(); }
+      if (error) throw error;
+    },
     setCameraMode(mode) {
       cameraMode = mode === 'classic' ? 'classic' : 'modern';
       chaseState.chasePitch = 0;

@@ -1,12 +1,5 @@
 #ifndef I76_PLAYABLE_CORE_H
 #define I76_PLAYABLE_CORE_H
-/* Locked Phase 1 ABI — Slice 1A: Fast Runtime Core
- * Implemented by:
- *   - src/native/playable_mem.c          (64 KiB chunk GuestMem from guest_mem.h)
- *   - src/native/playable_x87.c          (portable IEEE double FAST_X87 + trans)
- *   - src/native/playable_heap.c         (coalescing free-list Heap + VirtualAlloc)
- *   - src/native/playable_x86_fallback.c (compact 32-bit x86 interpreter fallback)
- */
 #include "cpu.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -55,9 +48,6 @@
 #define PLAYABLE_PAGE_READONLY    0x00000002u
 #define PLAYABLE_PAGE_READWRITE   0x00000004u
 
-/* --------------------------------------------------------------------------
- * Coalescing Free-List Heap Allocator (playable_heap.c)
- * -------------------------------------------------------------------------- */
 typedef struct PlayableHeap PlayableHeap;
 
 PlayableHeap *playable_heap_create_arena(GuestMem *g, uint32_t arena_base, uint32_t arena_size);
@@ -74,9 +64,6 @@ uint32_t playable_heap_size(PlayableHeap *h, uint32_t handle, uint32_t flags, ui
 uint32_t playable_heap_compact(PlayableHeap *h, uint32_t handle, uint32_t flags);
 void playable_heap_stats(const PlayableHeap *h, uint32_t *live_blocks, uint32_t *live_bytes, uint32_t *free_bytes);
 
-/* --------------------------------------------------------------------------
- * Page-Bitmap VirtualAlloc / VirtualFree Allocator (playable_heap.c)
- * -------------------------------------------------------------------------- */
 typedef struct PlayableVirtual PlayableVirtual;
 
 PlayableVirtual *playable_virtual_create(GuestMem *g, uint32_t base, uint32_t size);

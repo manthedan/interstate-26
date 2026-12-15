@@ -5,7 +5,6 @@ const games = [
   { game: 'base', label: "Interstate '76", exeName: 'i76.exe', dllName: 'i76shell.dll' },
 ]
 
-// Keep in sync with tools/lift/playable_build.py:partition_assets.
 const skip = new Set([
   'goglauncher.exe', 'manual.pdf', 'customer_support.htm',
   'gameuxinstallhelper.dll', 'msvcr90.dll', 'msvcp90.dll',
@@ -109,7 +108,7 @@ export function createMusicTrackUrlMap(musicFiles) {
   }
 }
 
-export async function readDirectoryHandle(handle) {
+export async function readDirectoryHandle(handle, signal) {
   // Only ask for renewed access from the user's resume click.
   if (handle.queryPermission) {
     const options = { mode: 'read' }
@@ -120,6 +119,7 @@ export async function readDirectoryHandle(handle) {
   const files = []
   async function walk(dir, prefix) {
     for await (const entry of dir.values()) {
+      signal?.throwIfAborted()
       const relPath = prefix + entry.name
       if (entry.kind === 'directory') await walk(entry, relPath + '/')
       else {
@@ -132,13 +132,14 @@ export async function readDirectoryHandle(handle) {
   return files
 }
 
-export async function readDataTransfer(dataTransfer) {
+export async function readDataTransfer(dataTransfer, signal) {
   // Snapshot every item before the first await. The drag store becomes
   // protected as soon as the synchronous drop handler returns.
   const entries = Array.from(dataTransfer.items ?? [], item => item.webkitGetAsEntry?.() ?? item.getAsFile?.())
     .filter(Boolean)
   const files = []
   async function walk(entry, prefix) {
+    signal?.throwIfAborted()
     if (entry.isDirectory) {
       const reader = entry.createReader()
       for (;;) {

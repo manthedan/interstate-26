@@ -1,6 +1,3 @@
-// Browser transport for playable_anet.h. Callbacks use the C argument order:
-// onLinkChange(connected, localPeerId, isHost), onPeerEvent(peerId, joined),
-// onMessage(fromPeerId, msgType, Uint8Array, channel), onStatus(snapshot).
 const defaultIce = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -337,7 +334,9 @@ export function createNetBridge({
     const p = peers.get(2);
     if (roomCode || !isHost || !p) throw new Error('Create an offer first');
     const sdp = await decodeInvite('I76A-', answer);
+    if (!current(p)) throw new Error('Disconnected');
     await p.pc.setRemoteDescription({ type: 'answer', sdp });
+    if (!current(p)) throw new Error('Disconnected');
   }
 
   return {

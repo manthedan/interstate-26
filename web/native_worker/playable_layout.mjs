@@ -10,11 +10,21 @@ style.textContent = `
   #toolbar:has(+ #settings:popover-open) #btn-settings { border-color:var(--amber); color:var(--amber) }
   #toolbar label { display:flex; align-items:center; gap:5px; padding-inline:5px; color:#d2c6b5 }
   #vol { width:84px; margin:0 }
-  #status { color:var(--amber); overflow-wrap:anywhere }
+  #status { color:var(--amber); overflow-wrap:anywhere; background:var(--ink); padding:4px 8px }
+  #player > #status { position:fixed; z-index:1; top:var(--bar-height); left:0; max-width:100%; pointer-events:none }
+  #settings #status { grid-column:1/-1; height:3.5em; overflow:auto; position:sticky; top:0; z-index:1 }
+  #settings #status:empty { display:block; visibility:hidden }
+  #btn-view-mode { width:10em }
+  #btn-fullscreen { width:8em }
+  #btn-audio { width:9em }
+  #btn-controls { width:10em }
+  #btn-multiplayer { width:13em }
+  .style-picker { width:17em }
+  #btn-hd-style { flex:1 }
   #status:empty { display:none }
   #settings { position:fixed; inset:var(--bar-height) 6px auto auto; margin:0;
     width:min(370px,100vw - 12px); max-height:calc(100dvh - var(--bar-height) - 6px);
-    overflow:auto; padding:14px; background:var(--ink); color:inherit; border:1px solid var(--line);
+    overflow:auto; scroll-padding-top:4em; padding:14px; background:var(--ink); color:inherit; border:1px solid var(--line);
     border-radius:8px; box-shadow:0 12px 32px #0009 }
   #settings:popover-open + #viewport { margin-right:382px }
   #settings:popover-open { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
@@ -39,8 +49,9 @@ style.textContent = `
   #drive-toast { position:fixed; z-index:960; top:10px; left:50%; transform:translateX(-50%);
     background:var(--ink); color:var(--amber); border:1px solid var(--amber); border-radius:4px;
     font-weight:bold; padding:6px 14px; pointer-events:none }
+  #player:not([inert]) #drive-toast { top:calc(var(--bar-height) + 6px) }
   .style-picker { display:inline-flex; align-items:stretch; gap:2px }
-  .style-picker:has(#btn-hd-style[hidden]) { display:none }
+  .style-picker:has(#btn-hd-style[hidden]) { visibility:hidden }
   #hd-style-select { width:24px; cursor:pointer; color:transparent;
     border:1px solid #74644e; border-radius:4px; background:#302b25 }
   #hd-style-select option { color:#f8ebcf; background:#302b25 }
@@ -58,7 +69,7 @@ style.textContent = `
   @media (max-width:600px) {
     #toolbar > :not(#status) { flex-grow:1; justify-content:center }
     #toolbar button { min-height:36px }
-    #btn-hd-style { flex:1 }
+    .style-picker { order:1 }
     #hd-style-select { width:34px }
     #hud { text-wrap:balance; padding:8px }
   }

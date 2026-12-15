@@ -1,16 +1,6 @@
 #ifndef I76_PLAYABLE_MCI_H
 #define I76_PLAYABLE_MCI_H
-/* Locked Phase 2 ABI — Slice 2B: CD-Audio Soundtrack Bridge (MCI + auxSetVolume)
- * Implemented by:
- *   - src/native/playable_mci.c
- *   - web/native_worker/playable_music.mjs
- *   - tools/lift/test_playable_mci.c
- *
- * Bridges Win32 MCI CD-audio (mciSendCommandA, mciGetErrorStringA,
- * auxGetNumDevs, auxGetDevCapsA, auxSetVolume on win32.dll / winmm.dll)
- * to music/<track>.mp3 playback for both Nitro Pack (tracks 2..11) and
- * Base Interstate '76 (tracks 2..17).
- */
+/* MCI track 1 is data. Audio runs from 2 through 11 (Nitro) or 17 (Base). */
 #include "playable_dispatch.h"
 #include <stdint.h>
 
@@ -28,9 +18,6 @@ typedef void (*PlayableMusicCb)(
 PlayableMci *playable_mci_create(PlayableRuntime *rt);
 void playable_mci_destroy(PlayableMci *mci);
 
-/* Register mciSendCommandA, mciGetErrorStringA, auxGetNumDevs,
- * auxGetDevCapsA, auxSetVolume on both win32.dll and winmm.dll
- * (overrides the Phase 1 stub registrations in playable_win32.c). */
 void playable_mci_register(PlayableRuntime *rt);
 
 /* Set track count (default scanned from music/<N>.mp3 or 11 for Nitro / 17 for Base). */

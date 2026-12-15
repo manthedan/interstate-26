@@ -47,11 +47,21 @@ typedef struct {
     TTBitmap bitmap;
 } CachedGlyph;
 
+typedef struct {
+    int x, y, w, h;
+} Rect;
+typedef struct SurfaceLock {
+    struct SurfaceLock *next;
+    Rect rect;
+    U address;
+} SurfaceLock;
+
 typedef struct Object Object;
 struct Object {
     Object *next;
     U handle, kind, refs, caps;
     Block *block;
+    SurfaceLock *locks;
     U bits, pitch, bytes;
     int w, h, bottom_up;
     Object *back, *palette, *clipper;
@@ -101,12 +111,20 @@ PlayableDdraw *playable_ddraw_create(PlayableRuntime *rt, U base, U size) {
     d->view.palette_rgba = (const uint8_t *)d->active;
     return d;
 }
+static void destroy_object(Object *o) {
+    while (o->locks) {
+        SurfaceLock *lock = o->locks;
+        o->locks = lock->next;
+        free(lock);
+    }
+    free(o);
+}
 void playable_ddraw_destroy(DD *d) {
     if (!d) return;
     while (d->objects) {
         Object *o = d->objects;
         d->objects = o->next;
-        free(o);
+        destroy_object(o);
     }
     while (d->blocks) {
         Block *b = d->blocks;
@@ -243,7 +261,7 @@ static U release(DD *d, Object *o) {
     release(d, o->target);
     release(d, o->palette);
     release(d, o->clipper);
-    free(o);
+    destroy_object(o);
     return 0;
 }
 static void select_ref(DD *d, Object **slot, Object *value) {
@@ -340,9 +358,6 @@ static void describe(GuestMem *g, U addr, const Object *o, U bits) {
     g_write(g, addr, desc, sizeof desc);
 }
 
-typedef struct {
-    int x, y, w, h;
-} Rect;
 static Rect rect(GuestMem *g, U a, Object *o) {
     if (!a) return (Rect){0, 0, o->w, o->h};
     int32_t r[4];
@@ -611,6 +626,8 @@ static U surface_method(DD *d, Object *o, U slot, const U *a) {
         return 0;
     case 11: {
         if (!o->back) return MISSING;
+        for (Object *p = o; p; p = p->back)
+            if (p->locks) return INVALID;
         if (a[1]) {
             Object *s = o->back;
             while (s && s->handle != a[1])
@@ -662,7 +679,16 @@ static U surface_method(DD *d, Object *o, U slot, const U *a) {
     case 25: {
         Rect r = rect(g, a[1], o);
         if (!a[2] || !inside(r, o)) return INVALID;
-        describe(g, a[2], o, row(o, r.y) + r.x);
+        for (SurfaceLock *p = o->locks; p; p = p->next) {
+            Rect b = p->rect;
+            if (r.x < b.x+b.w && b.x < r.x+r.w && r.y < b.y+b.h && b.y < r.y+r.h)
+                return INVALID;
+        }
+        SurfaceLock *lock = malloc(sizeof *lock);
+        if (!lock) return NOMEM;
+        *lock = (SurfaceLock){o->locks, r, row(o, r.y) + r.x};
+        o->locks = lock;
+        describe(g, a[2], o, lock->address);
         g_put_u32(g, a[2] + 8, r.h);
         g_put_u32(g, a[2] + 12, r.w);
         return 0;
@@ -691,9 +717,19 @@ static U surface_method(DD *d, Object *o, U slot, const U *a) {
         else
             memset(o->key, 0, 8);
         return 0;
-    case 32:
-        present(d, o);
+    case 32: {
+        /* IDirectDrawSurface identifies a region by its returned address.
+         * NULL is unambiguous only with a single outstanding lock. */
+        SurfaceLock **link = &o->locks;
+        if (!a[1] && *link && (*link)->next) return INVALID;
+        while (*link && a[1] && (*link)->address != a[1]) link = &(*link)->next;
+        if (!*link) return INVALID;
+        SurfaceLock *lock = *link;
+        *link = lock->next;
+        free(lock);
+        if (!o->locks) present(d, o);
         return 0;
+    }
     case 13:
     case 18:
     case 24:

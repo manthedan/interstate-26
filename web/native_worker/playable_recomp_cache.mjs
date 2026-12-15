@@ -62,7 +62,8 @@ export function createRecompCache({ dbName = 'i76-recomp-cache', indexedDB } = {
       await transaction('readwrite', store => store.put(row),
         () => memory.set(key, structuredClone(row)))
     },
-    async clear() {
+    async clear({ requireStorage = false } = {}) {
+      if (requireStorage && !await database()) throw new Error('IndexedDB unavailable')
       await transaction('readwrite', store => store.clear(), () => memory.clear())
     },
     async list() {

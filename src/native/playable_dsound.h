@@ -1,17 +1,6 @@
 #ifndef I76_PLAYABLE_DSOUND_H
 #define I76_PLAYABLE_DSOUND_H
-/* Locked Phase 1 ABI — Slice 1E: Live Boot DirectSound + 3D Software Mixer.
- * Implemented by:
- *   - src/native/playable_dsound.c
- *   - web/native_worker/playable_audio.mjs
- *   - web/native_worker/playable_audio_worklet.mjs
- *
- * Uses playable_dispatch.h synthetic COM vtables for IDirectSound,
- * IDirectSoundBuffer, IDirectSound3DBuffer, IDirectSound3DListener.
- * Services both primary buffer (DSBCAPS_PRIMARYBUFFER + SetFormat + 3D listener)
- * and secondary PCM buffers at cold boot so nitro.exe / i76.exe initialize
- * sound normally and produce real audible PCM into the browser AudioWorklet.
- */
+/* The primary buffer owns SetFormat and the 3D listener. Secondary buffers supply PCM. */
 #include "playable_dispatch.h"
 #include <stdint.h>
 
@@ -21,7 +10,6 @@ PlayableDsound *playable_dsound_create(
     uint32_t output_sample_rate);
 void playable_dsound_destroy(PlayableDsound *ds);
 
-/* Register dsound.dll (DirectSoundCreate) and synthetic COM classes on rt->dispatch. */
 void playable_dsound_register(PlayableRuntime *rt);
 
 /* Called by ole32.dll CoCreateInstance when CLSID is DirectSound.
@@ -37,7 +25,6 @@ uint32_t playable_dsound_co_create(
  * Returns `frame_count`. */
 uint32_t playable_dsound_mix_f32(PlayableDsound *ds, float *interleaved_stereo, uint32_t frame_count);
 
-/* Runtime diagnostics (non-zero active voices & play calls prove live audio). */
 void playable_dsound_stats(
     const PlayableDsound *ds,
     uint32_t *active_voices,

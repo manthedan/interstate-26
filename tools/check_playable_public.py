@@ -7,6 +7,8 @@ import re
 # Split literal examples so that this file passes its own audit.
 PRIVATE = re.compile(
     rb'/(?:home|Users)/|[a-z]:[\\/]Users[\\/]|tail[n]et|\.ts\.net\b|'
+    rb'/tmp/i[7]6(?!-playable-overlay")|interstate76[-]wt|WORK[L]OG|HAND[O]FF|'
+    rb'(?:^|[\s/"\x27`@])[\w.-]+\.(?:local|lan|internal|home\.arpa)(?=$|[\s:/"\x27`])|'
     rb'yu' rb'kon|dd' rb'bb|game-data[/]extracted|ghidra[-]proj-|'
     rb'[\w.+%-]+@[\w.-]+\.[a-z]{2,}|'
     rb'\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))'
@@ -22,7 +24,8 @@ def audit(files):
         raise SystemExit(f'Unexpected or missing sources: {set(listed) ^ files.keys()}')
     for name, data in files.items():
         p = PurePosixPath(name)
-        if (p.is_absolute() or '..' in p.parts or str(p) != name or '\\' in name
+        if (not name or any(ord(c) < 32 for c in name)
+                or p.is_absolute() or '..' in p.parts or str(p) != name or '\\' in name
                 or '.git' in p.parts or FORBIDDEN.search(name)
                 or (name not in ('LICENSE', '.gitignore', 'third_party/libsmacker/COPYING')
                     and p.suffix not in ('.c', '.h', '.py', '.mjs', '.html', '.sh', '.md', '.txt', '.yml'))):

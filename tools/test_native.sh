@@ -9,9 +9,11 @@ flags=(-std=c11 -O2 -Wall -Wextra -Werror -DI76_PLAYABLE -DFAST_X87
 if [[ ${1:-} == --sanitize ]]; then
   flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie)
 fi
-for file in src/native/{cpu,playable_{mem,x87,heap,x86_fallback,dispatch,crt,win32,vfs,ddraw,dsound,anet,rollback}}.c; do
+python3 -B -c 'from tools.lift.runtime_sources import PLAYABLE_SRCS
+print(*PLAYABLE_SRCS, sep="\n")' > "$work/sources"
+while read -r file; do
   gcc "${flags[@]}" -c "$file" -o "$work/$(basename "$file" .c).o"
-done
+done < "$work/sources"
 ar rcs "$work/runtime.a" "$work"/*.o
 for test in tools/{lift,net}/test_*.c; do
   gcc "${flags[@]}" "$test" "$work/runtime.a" -lm -o "$work/suite"

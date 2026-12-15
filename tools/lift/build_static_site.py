@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Build the zero-install, zero-game-bytes static web app for Interstate '76.
-
-Produces a self-contained static directory deployable to Cloudflare Pages,
-Netlify, or any COOP/COEP static host. Contains ZERO copyrighted game bytes,
-ZERO lifted game code, and ZERO per-binary metadata.
-"""
+"""Build the self-contained browser player for a COOP/COEP host."""
 import argparse
-import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -20,49 +15,55 @@ if not NOTICES.is_dir():
     NOTICES = ROOT
 
 
-WEB_FILES = [
-    ('web/native_worker/playable_drop.html', 'index.html'),
-    ('web/native_worker/playable_page.mjs', 'playable_page.mjs'),
-    ('web/native_worker/playable_layout.mjs', 'playable_layout.mjs'),
-    ('web/native_worker/playable_worker.mjs', 'playable_worker.mjs'),
-    ('web/native_worker/playable_display.mjs', 'playable_display.mjs'),
-    ('web/native_worker/playable_audio.mjs', 'playable_audio.mjs'),
-    ('web/native_worker/playable_audio_worklet.mjs', 'playable_audio_worklet.mjs'),
-    ('web/native_worker/playable_idb.mjs', 'playable_idb.mjs'),
-    ('web/native_worker/playable_music.mjs', 'playable_music.mjs'),
-    ('web/native_worker/playable_intake.mjs', 'playable_intake.mjs'),
-    ('web/native_worker/playable_recomp_cache.mjs', 'playable_recomp_cache.mjs'),
-    ('web/native_worker/playable_hd_bridge.mjs', 'playable_hd_bridge.mjs'),
-    ('web/native_worker/playable_gamepad.mjs', 'playable_gamepad.mjs'),
-    ('web/native_worker/playable_controls.mjs', 'playable_controls.mjs'),
-    ('web/native_worker/playable_session.mjs', 'playable_session.mjs'),
-    ('web/recomp/pe32_discover.mjs', 'recomp/pe32_discover.mjs'),
-    ('web/recomp/x86_decode.mjs', 'recomp/x86_decode.mjs'),
-    ('web/recomp/wasm_emit.mjs', 'recomp/wasm_emit.mjs'),
-    ('web/recomp/recomp_x86_wasm.mjs', 'recomp/recomp_x86_wasm.mjs'),
-    ('web/hd/i76_assets.mjs', 'hd/i76_assets.mjs'),
-    ('web/hd/hd_material_state.mjs', 'hd/hd_material_state.mjs'),
-    ('web/hd/hd_material_tables.mjs', 'hd/hd_material_tables.mjs'),
-    ('web/hd/hd_road_surface.mjs', 'hd/hd_road_surface.mjs'),
-    ('web/hd/hd_tire_contacts.mjs', 'hd/hd_tire_contacts.mjs'),
-    ('web/hd/hd_cockpit_view.mjs', 'hd/hd_cockpit_view.mjs'),
-    ('web/hd/hd_mission_sky.mjs', 'hd/hd_mission_sky.mjs'),
-    ('web/hd/hd_scene_extract.mjs', 'hd/hd_scene_extract.mjs'),
-    ('web/hd/hd_net_smooth.mjs', 'hd/hd_net_smooth.mjs'),
-    ('web/hd/hd_pack_loader.mjs', 'hd/hd_pack_loader.mjs'),
-    ('web/hd/hd_biome.mjs', 'hd/hd_biome.mjs'),
-    ('web/hd/hd_vfx.mjs', 'hd/hd_vfx.mjs'),
-    ('web/hd/hd_map.mjs', 'hd/hd_map.mjs'),
-    ('web/hd/hd_stock_enhance.mjs', 'hd/hd_stock_enhance.mjs'),
-    ('web/hd/hd_exp_voxel.mjs', 'hd/hd_exp_voxel.mjs'),
-    ('web/hd/hd_exp_splat.mjs', 'hd/hd_exp_splat.mjs'),
-    ('web/hd/hd_exp_raytrace.mjs', 'hd/hd_exp_raytrace.mjs'),
-    ('web/hd/hd_exp_styles.mjs', 'hd/hd_exp_styles.mjs'),
-    ('web/hd/hd_renderer.mjs', 'hd/hd_renderer.mjs'),
-    ('web/hd/hd_hud.mjs', 'hd/hd_hud.mjs'),
-    ('web/net/playable_net.mjs', 'net/playable_net.mjs'),
-    ('web/net/playable_net_ui.mjs', 'net/playable_net_ui.mjs'),
-]
+def browser_source(dest):
+    if dest == 'index.html':
+        return 'web/native_worker/playable_drop.html'
+    return 'web/' + dest if '/' in dest else 'web/native_worker/' + dest
+
+
+WEB_FILES = [(browser_source(dest), dest) for dest in (
+    'index.html',
+    'playable_page.mjs',
+    'playable_layout.mjs',
+    'playable_worker.mjs',
+    'playable_display.mjs',
+    'playable_audio.mjs',
+    'playable_audio_worklet.mjs',
+    'playable_idb.mjs',
+    'playable_music.mjs',
+    'playable_intake.mjs',
+    'playable_recomp_cache.mjs',
+    'playable_hd_bridge.mjs',
+    'playable_gamepad.mjs',
+    'playable_controls.mjs',
+    'playable_session.mjs',
+    'recomp/pe32_discover.mjs',
+    'recomp/x86_decode.mjs',
+    'recomp/wasm_emit.mjs',
+    'recomp/recomp_x86_wasm.mjs',
+    'hd/i76_assets.mjs',
+    'hd/hd_material_state.mjs',
+    'hd/hd_material_tables.mjs',
+    'hd/hd_road_surface.mjs',
+    'hd/hd_tire_contacts.mjs',
+    'hd/hd_cockpit_view.mjs',
+    'hd/hd_mission_sky.mjs',
+    'hd/hd_scene_extract.mjs',
+    'hd/hd_net_smooth.mjs',
+    'hd/hd_pack_loader.mjs',
+    'hd/hd_biome.mjs',
+    'hd/hd_vfx.mjs',
+    'hd/hd_map.mjs',
+    'hd/hd_stock_enhance.mjs',
+    'hd/hd_exp_voxel.mjs',
+    'hd/hd_exp_splat.mjs',
+    'hd/hd_exp_raytrace.mjs',
+    'hd/hd_exp_styles.mjs',
+    'hd/hd_renderer.mjs',
+    'hd/hd_hud.mjs',
+    'net/playable_net.mjs',
+    'net/playable_net_ui.mjs',
+)]
 
 COOP_COEP_HEADERS = """/*
   Cross-Origin-Opener-Policy: same-origin
@@ -70,42 +71,57 @@ COOP_COEP_HEADERS = """/*
   Cross-Origin-Resource-Policy: same-origin
 """
 
-LEAK_RE = re.compile(
-    rb'/(?:home|Users)/(?!web_user\b)|tail[n]et|\.ts\.net\b|'
-    rb'yu' rb'kon|dd' rb'bb|game-data[/]extracted|interstate76[-]wt|'
-    rb'WORKLOG|HANDOFF|ghidra[-]proj-|'
-    rb'\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b'
-)
+PRIVATE = runpy.run_path(str(NOTICES / 'tools/check_playable_public.py'))['PRIVATE']
+NOTICE_FILES = ('LICENSE', 'THIRD-PARTY.md', 'LICENSES/LGPL-2.1-or-later.txt')
+
+
+def relink_inputs():
+    for name in [*RELINK_FILES, *NOTICE_FILES]:
+        base = NOTICES if name in NOTICE_FILES else ROOT
+        data = (base / name).read_bytes()
+        if PRIVATE.search(name.encode()) or PRIVATE.search(data) or b'\0' in data:
+            raise SystemExit(f'Unsafe relink input: {name}')
+        yield name, data
 
 
 def audit_output(out_dir: Path) -> tuple[int, int]:
-    file_count = 0
-    total_bytes = 0
-    for p in sorted(out_dir.rglob('*')):
-        if not p.is_file():
+    expected = {'playable_runtime.mjs', 'playable_runtime.wasm', '_headers',
+                'THIRD-PARTY-LICENSES.txt', 'runtime-source.zip'}
+    expected.update(dest for _, dest in WEB_FILES)
+    actual = set()
+    total = 0
+    for path in out_dir.rglob('*'):
+        name = path.relative_to(out_dir).as_posix()
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise SystemExit(f'Unsafe site entry: {name}')
+        if path.is_dir():
             continue
-        file_count += 1
-        data = p.read_bytes()
-        total_bytes += len(data)
-        rel = p.relative_to(out_dir).as_posix()
-        if rel.lower().endswith(('.exe', '.dll', '.zfs', '.zix', '.smk', '.mp3', '.bin')):
-            raise SystemExit(f'AUDIT FAIL: forbidden game/binary file in static site: {rel}')
-        if p.suffix != '.zip':
-            hit = LEAK_RE.search(data)
-            if hit or b'/tmp/' b'i76' in data:
-                raise SystemExit(f'AUDIT FAIL: private marker in {rel}')
-    return file_count, total_bytes
+        actual.add(name)
+        total += path.stat().st_size
+        if name == 'runtime-source.zip':
+            with ZipFile(path) as archive:
+                if archive.namelist() != [*RELINK_FILES, *NOTICE_FILES]:
+                    raise SystemExit('Unexpected relink archive inventory')
+                for member, source in relink_inputs():
+                    if archive.read(member) != source:
+                        raise SystemExit(f'Relink source mismatch: {member}')
+            continue
+        data = path.read_bytes()
+        if name == 'playable_runtime.mjs':
+            # Emscripten creates this virtual home even in an empty MEMFS.
+            data = data.replace(b'"/home' b'/web_user"', b'""')
+        if PRIVATE.search(data) or PRIVATE.search(name.encode()):
+            raise SystemExit(f'Private marker in site: {name}')
+    if actual != expected:
+        raise SystemExit(f'Unexpected or missing site files: {actual ^ expected}')
+    return len(actual), total
 
 
 def write_notices(out: Path) -> None:
-    notices = {name: (NOTICES / name).read_bytes() for name in (
-        'LICENSE', 'THIRD-PARTY.md', 'LICENSES/LGPL-2.1-or-later.txt')}
-    (out / 'THIRD-PARTY-LICENSES.txt').write_bytes(b'\n'.join(notices.values()))
+    notices = b'\n'.join((NOTICES / name).read_bytes() for name in NOTICE_FILES)
+    (out / 'THIRD-PARTY-LICENSES.txt').write_bytes(notices)
     with ZipFile(out / 'runtime-source.zip', 'w') as archive:
-        for name in [*RELINK_FILES, *notices]:
-            data = notices[name] if name in notices else (ROOT / name).read_bytes()
-            if LEAK_RE.search(data) or b'\0' in data:
-                raise SystemExit(f'Unsafe relink input: {name}')
+        for name, data in relink_inputs():
             archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
 
 
@@ -128,7 +144,6 @@ def main():
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'recomp').mkdir(parents=True, exist_ok=True)
 
     if args.runtime_dir:
         shutil.copy2(args.runtime_dir / 'playable_runtime.mjs', out / 'playable_runtime.mjs')
@@ -153,7 +168,7 @@ def main():
 
     write_notices(out)
     count, total = audit_output(out)
-    print(f'PASS build_static_site -> {out} ({count} files, {total:,} bytes, 0 game bytes, 0 leaks)')
+    print(f'PASS build_static_site -> {out} ({count} files, {total:,} bytes, inventory and marker checks passed)')
 
 
 if __name__ == '__main__':

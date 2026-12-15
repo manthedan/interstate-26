@@ -43,6 +43,8 @@ third_party/libsmacker/smk_malloc.h
 tools/check_playable_public.py
 tools/lift/build_runtime_wasm.py
 tools/lift/build_static_site.py
+tools/lift/check_browser.mjs
+tools/lift/check_playable_garden.py
 tools/lift/runtime_sources.py
 tools/lift/test_playable_anet.c
 tools/lift/test_playable_audio.mjs

@@ -1,7 +1,3 @@
-// I76_PLAYABLE Worker: supports BOTH
-//   - 'start-local': zero-server browser x86-32 -> WASM recompiler + IndexedDB
-//     WASM cache + FileReaderSync lazy SMK reads (static deployable site)
-//   - 'start': legacy pre-built playable.mjs + local /assets/ server mode
 import { createOverlayStore, hydrateToEmscriptenFS } from './playable_idb.mjs';
 import { createAudioProducer, createAudioPump } from './playable_audio.mjs';
 import { nextSession } from './playable_session.mjs';
@@ -118,7 +114,6 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
     self.postMessage({ kind: 'anet-tx', channel, targetPeerId, msgType, bytes }, [bytes.buffer]);
   };
 
-  // Hydrate persisted saves/profiles/loadouts from IndexedDB into /overlay.
   let snapshot = { files: new Map(), tombstones: new Set() };
   try {
     snapshot = await overlayStore.loadAll();
@@ -144,7 +139,6 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
     }
   };
 
-  // Allocate reusable WASM scratch buffers for frame + audio pull.
   const idxPtr = mod._malloc(MAX_FRAME_PIXELS);
   const palPtr = mod._malloc(1024);
   const metaPtr = mod._malloc(16);
@@ -273,7 +267,6 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
       kind: 'frame', hasFrame, simStepMs, fastSimActive: fastSimActive && activeGeneration !== null,
       nowMs, frameSeq, frame: frameMsg, hdScene, audio: aStats, media: mediaStats, anet: anetStats,
     }, transfer);
-    // Wait for main thread to deliver next clock tick + input batch.
     while (Atomics.load(ctrl, 0) === 1) {
       if (Atomics.wait(ctrl, 0, 1, 50) === 'timed-out') audioPump.service();
     }
@@ -611,7 +604,6 @@ async function startLocalRecompMode(data) {
   mod.FS.mkdirTree('/assets');
   mod.FS.mkdirTree('/overlay');
 
-  // Stage GOG files from dropped File objects (zero HTTP fetches) or dev URLs.
   const totalPreload = pkg.preloadFiles.length;
   const totalPreloadBytes = pkg.preloadFiles.reduce((acc, r) => acc + (r.size || r.file?.size || 0), 0);
   const hasUrlPreload = pkg.preloadFiles.some((row) => row.url);

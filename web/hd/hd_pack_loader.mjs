@@ -189,7 +189,7 @@ function materialInfo(doc, index, view) {
   return { info, color, uvKey: 'TEXCOORD_' + (ref?.texCoord ?? 0) }
 }
 
-/** Flatten the selected scene to the Phase 4B ParsedGeo layout. Radius is measured
+/** Flatten the selected scene to the ParsedGeo layout. Radius is measured
  * from the asset pivot, including any translation baked into its nodes. */
 export function parseGlb(bytes, options = {}) {
   const { doc, bin } = readContainer(bytes)

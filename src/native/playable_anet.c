@@ -67,7 +67,7 @@ struct PlayableAnet {
     PlayableAnetTxCb send;
     void *user;
     PlayableAnetStats stats;
-    uint32_t peers[SLOTS], owners[SLOTS], host, handle, scratch;
+    uint32_t peers[SLOTS], owners[SLOTS], disconnected[SLOTS], host, handle, scratch;
     uint32_t now, last_adv, last_ping, seq, serial, next_id;
     uint32_t join_cb, join_ctx, join_time, join_result;
     int joining, ready;
@@ -227,6 +227,7 @@ static void reset(PlayableAnet *a) {
     for (int i = 0; i < SLOTS; i++)
         clear_player(a->players + i);
     memset(a->owners, 0, sizeof a->owners);
+    memset(a->disconnected, 0, sizeof a->disconnected);
     memset(a->groups, 0, sizeof a->groups);
     memset(a->desc, 0, sizeof a->desc);
     while (a->head)
@@ -367,7 +368,7 @@ static Listing *listing(PlayableAnet *a, uint32_t host) {
     }
     return empty;
 }
-static void drop(PlayableAnet *a, uint32_t peer) {
+static void drop(PlayableAnet *a, uint32_t peer, int local_notice) {
     Listing *l = listing(a, peer);
     if (l) l->host = 0;
     int i = slot(a->owners, peer);
@@ -377,6 +378,7 @@ static void drop(PlayableAnet *a, uint32_t peer) {
         return;
     }
     if (i < 0) return;
+    if (local_notice) a->disconnected[i] = peer;
     a->owners[i] = 0;
     for (int j = 0; j < SLOTS; j++)
         if (a->players[j].owner == peer) remove_player(a, a->players + j);
@@ -485,9 +487,14 @@ void playable_anet_rx(PlayableAnet *a, uint32_t peer, PlayableAnetWireType kind,
         if (peer == a->host && u16(b + KARMA) == u16(a->desc + KARMA)) {
             for (int i = 0; i < SLOTS; i++) {
                 uint32_t next = u32(b + NITRO + 4 * i);
+                /* A stale host advertisement can also arrive after the local
+                 * disconnect. Do not re-elect that peer from its old slot.
+                 * New owners may legitimately precede their mesh links. */
+                if (next == a->disconnected[i]) next = 0;
+                else a->disconnected[i] = 0;
                 /* The updated membership can beat the local disconnect event. */
                 if (a->owners[i] && a->owners[i] != next && a->owners[i] != self && a->owners[i] != peer)
-                    drop(a, a->owners[i]);
+                    drop(a, a->owners[i], 0);
                 a->owners[i] = next;
             }
         }
@@ -497,7 +504,7 @@ void playable_anet_rx(PlayableAnet *a, uint32_t peer, PlayableAnetWireType kind,
         if (n == 2) {
             Listing *l = listing(a, peer);
             if (l && u16(l->bytes + KARMA) == u16(b)) l->host = 0;
-            if (u16(a->desc + KARMA) == u16(b)) drop(a, peer);
+            if (u16(a->desc + KARMA) == u16(b)) drop(a, peer, 1);
         }
         return;
     case ANET_WIRE_JOIN_REQ:
@@ -606,6 +613,8 @@ void playable_anet_peer_event(PlayableAnet *a, uint32_t peer, int joined) {
     if (!a || !peer || peer == a->stats.local_peer_id) return;
     int i = slot(a->peers, peer);
     if (joined) {
+        for (int j = 0; j < SLOTS; j++)
+            if (a->disconnected[j] == peer) a->disconnected[j] = 0;
         if (i < 0 && (i = slot(a->peers, 0)) >= 0) {
             a->peers[i] = peer;
             a->stats.peer_count++;
@@ -616,7 +625,7 @@ void playable_anet_peer_event(PlayableAnet *a, uint32_t peer, int joined) {
             a->peers[i] = 0;
             a->stats.peer_count--;
         }
-        drop(a, peer);
+        drop(a, peer, 1);
     }
 }
 void playable_anet_tick(PlayableAnet *a, uint32_t now) {

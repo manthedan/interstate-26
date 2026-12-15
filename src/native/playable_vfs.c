@@ -275,6 +275,9 @@ static uint32_t open_file(PlayableVfs *v, File *table, const char *name, int fla
     int fresh = !p.exists || (flags & TRUNCATE);
     int modify = write || fresh;
     if (modify && p.upper && (!S_ISREG(p.st.st_mode) || p.st.st_nlink > 1)) return 0;
+    /* OPEN_EXISTING and r+ also need overlay parents for copy-up.
+     * Only materialize them after verifying the base file exists. */
+    if (modify && !p.upper && !(flags & CREATE) && !resolve(v, name, &p, 1)) return 0;
     if (modify && !fresh && !p.upper && !copy_bytes(p.base, p.overlay)) return 0;
     const char *mode = !modify ? "rb" : fresh ? "w+b" : flags & APPEND ? "a+b" : "r+b";
     File *f = table + i;

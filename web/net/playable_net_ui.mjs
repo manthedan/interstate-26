@@ -37,7 +37,10 @@ export function createNetUi({
       #net-room .panel { margin:18px 0; padding:15px 0; border-block:1px solid #59432d }
       #net-room .note { color:#d2b890; font-size:12px }
       #net-room strong, #net-room [role=status] { color:var(--gold) }
-      #net-room [role=status] { overflow-wrap:anywhere }
+      #net-room [role=status] { overflow-wrap:anywhere; height:3em; overflow:auto }
+      #net-disconnect { width:12ch }
+      #net-room .panel { min-height:220px }
+      #net-room #net-stats { min-height:1.5em }
     </style>
     <div class="row"><h2 id="net-title">Multiplayer</h2><div class="stripe"></div>
       <button id="net-close" aria-label="Close">×</button></div>
@@ -73,7 +76,28 @@ export function createNetUi({
   containerEl.append(dialog);
   const el = name => dialog.querySelector('#net-' + name);
   const notice = dialog.querySelector('[role=status]');
+  const controls = dialog.querySelectorAll('.panel button, .panel input, .panel textarea');
+  let action = 0, timer, pending = false, firstPeer = true;
+  function busy(value) {
+    pending = value;
+    for (const control of controls) control.disabled = value;
+    el('disconnect').textContent = value ? 'Cancel' : 'Disconnect';
+    clearTimeout(timer);
+    if (value) timer = setTimeout(() => cancel('Connection timed out. Try again.'), 15000);
+  }
+  function cancel(message = '') {
+    action++;
+    if (notice.textContent === 'Copying…') notice.textContent = '';
+    const s = net.getState();
+    if (!pending && !(s.connected && !s.roomCode && !s.peerCount)) return;
+    net.disconnect();
+    el('copy-answer').hidden = el('copy-offer').hidden = true;
+    busy(false);
+    notice.textContent = message;
+    render();
+  }
   let last = net.getState(), when = performance.now(), rates = '0/0';
+  let reportedError = '';
   function render() {
     const s = net.getState();
     const now = performance.now();
@@ -94,9 +118,13 @@ export function createNetUi({
       ? 'Direct P2P' : s.connected ? 'Waiting' : 'Offline';
     el('mode').textContent = mode + ' · ' + s.peerCount + (s.peerCount === 1 ? ' peer' : ' peers');
     el('stats').textContent = 'Ping ' + ping + ' · Tx/Rx ' + rates + ' pkt/s';
-    if (s.error) notice.textContent = s.error;
+    // The periodic stats refresh must not undo a tab change or newer feedback.
+    if (s.error && s.error !== reportedError) notice.textContent = s.error;
+    reportedError = s.error;
   }
   function tab(direct) {
+    if (el('rooms').hidden === direct && el('room-tab').hasAttribute('aria-pressed')) return;
+    cancel();
     el('rooms').hidden = direct;
     el('direct').hidden = !direct;
     el('room-tab').setAttribute('aria-pressed', String(!direct));
@@ -106,6 +134,7 @@ export function createNetUi({
   }
   function open() { render(); dialog.showModal(); onOpen?.(); }
   function close() {
+    cancel();
     dialog.close();
     if (onClose) onClose();
     else (document.querySelector('#screen') || button).focus({ preventScroll: true });
@@ -132,10 +161,13 @@ export function createNetUi({
     dialog.addEventListener(type, event => event.stopPropagation());
   }
   async function copy(value) {
+    const id = ++action;
+    notice.textContent = 'Copying…';
     try {
       await navigator.clipboard.writeText(value);
-      notice.textContent = 'Copied';
+      if (action === id) notice.textContent = 'Copied';
     } catch {
+      if (action !== id) return;
       const field = el('manual');
       field.value = value;
       field.hidden = false;
@@ -143,40 +175,54 @@ export function createNetUi({
       notice.textContent = 'Copy the selected text';
     }
   }
-  let action = 0;
-  async function run(fn) {
+  async function run(fn, message = 'Connecting…') {
     const id = ++action;
-    const controls = dialog.querySelectorAll('.panel button');
-    for (const b of controls) b.disabled = true;
-    notice.textContent = 'Connecting…';
+    const trigger = document.activeElement;
+    busy(true);
+    notice.textContent = message;
     el('manual').hidden = true;
     try {
-      const result = await fn();
+      // Peer construction can synchronously start the WebRTC service.
+      // Give the pending UI a paint opportunity before paying that cost.
+      if (firstPeer && !el('direct').hidden) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (action !== id) return;
+        firstPeer = false;
+      }
+      const result = await fn(id);
       if (action === id) notice.textContent = result || '';
     } catch (err) {
       if (action === id) {
         notice.textContent = err.message;
-        onLog?.('Multiplayer: ' + err.message);
+        if (!dialog.open) onLog?.('Multiplayer: ' + err.message);
       }
     } finally {
-      if (id === action) for (const b of controls) b.disabled = false;
+      if (id === action) busy(false);
       render();
+      // Disabling the submitter blurs it. Respect focus moved during the request.
+      if (id === action && dialog.open && document.activeElement === document.body) {
+        (dialog.contains(trigger) && trigger.getClientRects().length ? trigger : el('close')).focus();
+      }
     }
   }
-  el('host').onclick = () => run(async () => { await net.hostRoom(); });
+  el('host').onclick = () => run(async () => { await net.hostRoom(); }, 'Hosting…');
   const join = () => run(async () => { await net.joinRoom(el('code').value); });
   dialog.querySelector('form').onsubmit = e => { e.preventDefault(); join(); };
   el('copy-link').onclick = () => copy(net.inviteUrl);
   const offer = el('offer-code'), answer = el('answer-code');
-  el('offer').onclick = () => run(async () => {
-    offer.value = await net.createDirectOffer();
+  el('offer').onclick = () => run(async id => {
+    const code = await net.createDirectOffer();
+    if (id !== action) return;
+    offer.value = code;
     answer.value = '';
     el('copy-offer').hidden = false;
     el('copy-answer').hidden = true;
     return 'Send your offer to the guest';
   });
-  el('answer').onclick = () => run(async () => {
-    answer.value = await net.acceptDirectOffer(offer.value);
+  el('answer').onclick = () => run(async id => {
+    const code = await net.acceptDirectOffer(offer.value);
+    if (id !== action) return;
+    answer.value = code;
     el('copy-offer').hidden = true;
     el('copy-answer').hidden = false;
     return 'Send your answer back to the host';
@@ -184,20 +230,25 @@ export function createNetUi({
   el('copy-offer').onclick = () => copy(offer.value);
   el('copy-answer').onclick = () => copy(answer.value);
   el('finish').onclick = () => run(() => net.completeDirectOffer(answer.value));
-  el('disconnect').onclick = () => run(() => {
+  el('disconnect').onclick = () => {
+    if (pending) return cancel();
+    action++;
     net.disconnect();
     offer.value = answer.value = '';
     el('copy-offer').hidden = el('copy-answer').hidden = true;
-  });
+    notice.textContent = '';
+    render();
+  };
   render();
-  const timer = setInterval(render, 500);
+  const refresh = setInterval(render, 500);
   if (initialRoomCode) {
     el('code').value = initialRoomCode;
     open();
     join();
   }
   return { open, close, button, dialog, destroy() {
-    clearInterval(timer);
+    cancel();
+    clearInterval(refresh);
     window.removeEventListener('keydown', keys, true);
     window.removeEventListener('keyup', keys, true);
     dialog.remove();

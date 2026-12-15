@@ -1,5 +1,3 @@
-// Oil-Paint Velocity Splat '76. Persistent local-space point atlas, one
-// streaming pose table and one back-to-front indirection list per frame.
 import { createVfx, FX } from './hd_vfx.mjs';
 
 const stride = 20,

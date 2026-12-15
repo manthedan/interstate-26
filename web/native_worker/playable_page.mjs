@@ -1,6 +1,5 @@
-// I76_PLAYABLE Main Page: supports BOTH zero-server drag-and-drop browser
-// recompiler mode (window.playableDrop present) and legacy local server mode.
 import './playable_layout.mjs';
+import { createMusicTrackUrlMap } from './playable_intake.mjs';
 import { createPlayableDisplay } from './playable_display.mjs';
 import { createAudioRing, createAudioOutput } from './playable_audio.mjs';
 import { createOverlayStore } from './playable_idb.mjs';
@@ -28,16 +27,78 @@ let profile = 'nitro';
 let trackUrls = null;
 let revokeMusicUrls = null;
 
+const [netMod, netUiMod] = await Promise.all([
+  importNet('playable_net.mjs').catch(() => null),
+  importNet('playable_net_ui.mjs').catch(() => null),
+]);
+// Each attempt owns its worker and shared buffers. Install game listeners
+// only after ready, so a canceled attempt cannot deliver into the next one.
+let worker, inputSab, audioSab, netRxSab;
+const bootEvents = [];
+function startSession() {
+  inputSab = new SharedArrayBuffer(4096);
+  audioSab = createAudioRing(16384);
+  netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
+  worker = new Worker('./playable_worker.mjs', { type: 'module' });
+}
+
 let pageMeta = { game: 'nitro' };
 if (dropShell) {
-  selectedPkg = await dropShell.selection;
+  while (!selectedPkg) {
+    const { pkg, signal } = await dropShell.nextSelection();
+    if (signal.aborted) continue;
+    window.playableState = { ready: false, error: null };
+    try {
+      startSession();
+      await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        worker.onerror = event => reject(new Error(event.message || 'Worker unavailable'));
+        worker.onmessage = event => {
+          const data = event.data;
+          if (data.kind === 'progress') dropShell.progress(data.stage, data.fraction);
+          else if (data.kind === 'error') reject(new Error(data.message));
+          else {
+            bootEvents.push(event);
+            if (data.kind === 'ready') resolve();
+          }
+        };
+        worker.postMessage({
+          kind: 'start-local', inputSab, audioSab, netRxSab, profile: pkg.game || 'nitro',
+          pkg: {
+            game: pkg.game,
+            exeName: pkg.exeName,
+            dllName: pkg.dllName,
+            exeFile: pkg.exeFile,
+            dllFile: pkg.dllFile,
+            exeUrl: pkg.exeUrl,
+            dllUrl: pkg.dllUrl,
+            exeSize: pkg.exeSize,
+            dllSize: pkg.dllSize,
+            exeCacheKey: pkg.exeCacheKey,
+            dllCacheKey: pkg.dllCacheKey,
+            preloadFiles: pkg.preloadFiles,
+            lazyFiles: pkg.lazyFiles,
+            musicTracks: pkg.musicTracks,
+            skipRemoteMovies: Boolean(pkg.skipRemoteMovies),
+          },
+        });
+      });
+      selectedPkg = pkg;
+    } catch (err) {
+      worker?.terminate();
+      bootEvents.length = 0;
+      if (!signal.aborted) {
+        window.playableState.error = err.message;
+        dropShell.fail(err);
+      }
+    }
+  }
   profile = selectedPkg.game || 'nitro';
   if (selectedPkg.musicUrls) {
     trackUrls = selectedPkg.musicUrls instanceof Map
       ? selectedPkg.musicUrls
       : new Map(Object.entries(selectedPkg.musicUrls).map(([k, v]) => [Number(k), v]));
   } else {
-    const { createMusicTrackUrlMap } = await import('./playable_intake.mjs');
     const mapped = createMusicTrackUrlMap(selectedPkg.musicFiles);
     trackUrls = mapped.urls;
     revokeMusicUrls = mapped.revokeAll;
@@ -49,6 +110,7 @@ if (dropShell) {
     if (res.ok) pageMeta = await res.json();
   } catch {}
   profile = pageMeta.game || 'nitro';
+  startSession();
 }
 
 document.title = profile === 'base' ? "Interstate '76" : "Interstate '76 — Nitro Pack";
@@ -59,6 +121,7 @@ const hdCanvas = document.querySelector('#hd-screen');
 const hdHudCanvas = document.querySelector('#hd-hud');
 const hdMovieEl = document.querySelector('#hd-movie');
 const statusEl = document.querySelector('#status');
+document.querySelector('#player').append(statusEl);
 const perfEl = document.querySelector('#perf');
 const audioEl = document.querySelector('#audio-stats');
 const logEl = document.querySelector('#log');
@@ -78,17 +141,10 @@ const btnReset = document.querySelector('#btn-reset-saves');
 const hudKeysEl = document.querySelector('#hud-keys');
 
 const display = createPlayableDisplay(canvas);
-const inputSab = new SharedArrayBuffer(4096);
 const ctrl = new Int32Array(inputSab);
 const evBuf = new Int32Array(inputSab, 64);
-const audioSab = createAudioRing(16384);
 const audioOut = createAudioOutput(audioSab, new URL('./playable_audio_worklet.mjs', import.meta.url).href);
 const overlayStore = createOverlayStore({ profile });
-const [netMod, netUiMod] = await Promise.all([
-  importNet('playable_net.mjs').catch(() => null),
-  importNet('playable_net_ui.mjs').catch(() => null),
-]);
-const netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
 let idbQueue = Promise.resolve();
 let resettingSaves = false;
 let deadline = 0, pacingTimer = 0;
@@ -139,7 +195,7 @@ function updateSimButton() {
 updateSimButton();
 simButton.onclick = () => {
   simRate = simRate === 20 ? 30 : 20;
-  try { localStorage.setItem('i76-simfps', String(simRate)); } catch {}
+  saveSetting('i76-simfps', simRate);
   updateSimButton();
   simFrameTimes.length = 0;
 };
@@ -162,7 +218,17 @@ function appendLog(msg) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+function saveSetting(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+    statusEl.textContent = isPaused(session) ? 'Paused' : '';
+  } catch {
+    statusEl.textContent = 'Storage unavailable. Setting applies to this session only.';
+  }
+}
 const hdController = createHdController({
+  saveSetting,
+  onNotice: message => { statusEl.textContent = message; },
   stageEl,
   classicCanvas: canvas,
   hdCanvas,
@@ -191,7 +257,10 @@ window.playableState.hd = hdController.getState();
 const toolbarElForControls = document.querySelector('#toolbar');
 const settings = document.querySelector('#settings');
 settings.addEventListener('beforetoggle', event => {
-  if (event.newState === 'open') releaseAllInputs();
+  if (event.newState === 'open') {
+    settings.prepend(statusEl);
+    releaseAllInputs();
+  } else document.querySelector('#player').append(statusEl);
 });
 // Native popovers allow Tab to leave. Close when focus moves back to play.
 for (const surface of [canvas, stageEl]) surface?.addEventListener('focus', () => {
@@ -260,6 +329,12 @@ function focusGame() {
   surface.focus({ preventScroll: true });
 }
 
+function openDialog() {
+  // Keyboard activation outside a popover does not light-dismiss it.
+  if (settings.matches(':popover-open')) settings.hidePopover();
+  releaseAllInputs();
+}
+
 let netBridge = null;
 let netUi = null;
 if (netMod?.createNetBridge) {
@@ -294,7 +369,7 @@ if (netMod?.createNetBridge) {
       toolbarEl,
       containerEl: document.body,
       initialRoomCode: initialRoomCode || undefined,
-      onOpen: () => releaseAllInputs(),
+      onOpen: openDialog,
       onClose: focusGame,
       onLog: appendLog,
     });
@@ -319,7 +394,7 @@ const controls = createControlsController({
   containerEl: document.body,
   hudKeysEl,
   onOpen: () => {
-    releaseAllInputs();
+    openDialog();
     document.querySelector('#player').inert = true;
   },
   onClose: () => {
@@ -356,10 +431,12 @@ if (btnMenuEsc) {
 
 function enqueue(kind, a, b, c) {
   if (kind === 3 && queue.at(-1)?.[0] === 3) queue.pop();
-  // Leave room for the synthetic Escape edge even during pointer floods.
+  // The single music player can finish while the guest is waiting for
+  // input. Keep its notification and the synthetic Escape edge deliverable.
   const reserve = escapeStage !== 'idle' && !(kind === 1 && a === 27);
   const limit = reserve ? MAX_EVENTS - 1 : MAX_EVENTS;
   if (queue.length >= limit) return;
+  if (kind !== 6 && queue.length === limit - 1 && !queue.some(([k]) => k === 6)) return;
   queue.push([kind, a | 0, b | 0, c | 0]);
   if (kind === 1 && c && actionKeys.has(a) && driving()) hdController.confirmInput(actionKeys.get(a));
 
@@ -676,12 +753,26 @@ const gamepadBridge = createGamepadBridge({
   }
 })(performance.now());
 
+let audioRequest = 0;
 async function enableAudio(toggle = false) {
   if (session === 'shutdown' || (audioUnlocked && !toggle)) return;
+  if (!toggle && btnAudio.getAttribute('aria-busy') === 'true') return;
+  const id = ++audioRequest;
+  if (btnAudio.getAttribute('aria-busy') === 'true') {
+    audioOut.setMuted(true);
+    btnAudio.removeAttribute('aria-busy');
+    btnAudio.textContent = 'Unmute Audio';
+    return;
+  }
   try {
     const muted = audioUnlocked && !musicPlayer.getState().muted;
     if (!audioUnlocked) {
+      audioOut.setMuted(true);
+      btnAudio.setAttribute('aria-busy', 'true');
+      btnAudio.textContent = 'Starting…';
       await audioOut.unlock();
+      if (id !== audioRequest) return;
+      btnAudio.removeAttribute('aria-busy');
       if (session === 'shutdown' || audioUnlocked) return;
       audioUnlocked = true;
       audioOut.setVolume(Number(volInput.value) / 100);
@@ -692,7 +783,10 @@ async function enableAudio(toggle = false) {
     btnAudio.textContent = muted ? 'Unmute Audio' : 'Mute Audio';
     btnAudio.classList.toggle('active', !muted);
   } catch (err) {
-    appendLog('Audio setup failed: ' + err);
+    if (id !== audioRequest) return;
+    btnAudio.removeAttribute('aria-busy');
+    btnAudio.textContent = 'Unmute Audio';
+    statusEl.textContent = 'Audio unavailable. Try again.';
   }
 }
 
@@ -798,24 +892,38 @@ btnPause.onclick = () => {
     flushToWorker();
   }
 };
-btnFull.onclick = () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else (stageEl || canvas).requestFullscreen?.();
+btnFull.onclick = async () => {
+  if (btnFull.getAttribute('aria-busy') === 'true') return;
+  btnFull.setAttribute('aria-busy', 'true');
+  btnFull.textContent = 'Switching…';
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await (stageEl || canvas).requestFullscreen();
+  } catch {
+    statusEl.textContent = 'Fullscreen unavailable. Try again.';
+  } finally {
+    btnFull.removeAttribute('aria-busy');
+    btnFull.textContent = 'Fullscreen';
+  }
 };
 btnReset.onclick = async () => {
   if (resettingSaves) return;
   resettingSaves = true;
+  statusEl.textContent = '';
+  btnReset.textContent = 'Resetting…';
   try {
-    await idbQueue;
-    await overlayStore.clearAll();
+    const reset = idbQueue.then(() => overlayStore.clearAll());
+    // Hold new dirty snapshots until the outcome is known. Replay them
+    // on failure and discard them only when the reset committed.
+    idbQueue = reset.catch(() => { resettingSaves = false; });
+    await reset;
     location.reload();
   } catch (err) {
-    resettingSaves = false;
-    appendLog(`Reset saves failed: ${err}`);
+    btnReset.textContent = 'Reset Saves';
+    statusEl.textContent = 'Reset failed: ' + err.message;
   }
 };
 
-const worker = new Worker('./playable_worker.mjs', { type: 'module' });
 function endSession() {
   session = nextSession(session, 'end');
   clearTimeout(pacingTimer);
@@ -842,14 +950,12 @@ worker.onmessage = ({ data }) => {
     window.playableState.recomp = data.recomp || null;
     statusEl.textContent = '';
     dropShell?.ready();
-    // Populate HD asset archive asynchronously in the background (zero boot stall!).
     if (selectedPkg) hdController.populateFromLocalPackage(selectedPkg);
     else hdController.populateFromServerMeta(pageMeta);
   } else if (data.kind === 'vfs-dirty') {
-    if (resettingSaves) return;
     const { path, deleted, bytes } = data;
     idbQueue = idbQueue
-      .then(() => (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .then(() => resettingSaves || (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
       .catch((err) => appendLog(`IDB save error (${path}): ${err}`));
   } else if (data.kind === 'music') {
     if (data.cmd === 1) musicPlayer.play(data.track);
@@ -956,31 +1062,8 @@ worker.onerror = (e) => {
   appendLog(e.message);
 };
 
-if (dropShell && selectedPkg) {
-  worker.postMessage({
-    kind: 'start-local',
-    inputSab,
-    audioSab,
-    netRxSab,
-    profile,
-    pkg: {
-      game: selectedPkg.game,
-      exeName: selectedPkg.exeName,
-      dllName: selectedPkg.dllName,
-      exeFile: selectedPkg.exeFile,
-      dllFile: selectedPkg.dllFile,
-      exeUrl: selectedPkg.exeUrl,
-      dllUrl: selectedPkg.dllUrl,
-      exeSize: selectedPkg.exeSize,
-      dllSize: selectedPkg.dllSize,
-      exeCacheKey: selectedPkg.exeCacheKey,
-      dllCacheKey: selectedPkg.dllCacheKey,
-      preloadFiles: selectedPkg.preloadFiles,
-      lazyFiles: selectedPkg.lazyFiles,
-      musicTracks: selectedPkg.musicTracks,
-      skipRemoteMovies: Boolean(selectedPkg.skipRemoteMovies),
-    },
-  });
+if (dropShell) {
+  for (const event of bootEvents) worker.onmessage(event);
 } else {
   focusGame();
   worker.postMessage({ kind: 'start', inputSab, audioSab, netRxSab, profile });

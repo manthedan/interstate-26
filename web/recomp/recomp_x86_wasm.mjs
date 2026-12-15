@@ -2,7 +2,7 @@ import { decodeX86 } from './x86_decode.mjs';
 import { WasmModule, I32, F64, VOID } from './wasm_emit.mjs';
 
 export const COMPILER_VERSION = 'x86-wasm-v3';
-// Cpu offsets from the locked wasm32 ABI.
+// Cpu offsets from the wasm32 ABI.
 const FIP = 136,
   FOO = 140,
   FCS = 144,
@@ -358,7 +358,6 @@ function floatHelpers(def, h) {
   }
 }
 
-// Emit the same chunk guard for shared helpers and inline loop accesses.
 // The table lives for the whole guest session, but a write can populate an
 // empty slot. Always reload that slot. Spanning accesses go through the ABI.
 function guestMemory(w, h, n, store, options = {}) {

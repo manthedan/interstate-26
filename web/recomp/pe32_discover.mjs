@@ -43,11 +43,14 @@ export function parsePe32(bytes) {
   const code = sections.filter(s => s.executable && s.data.length);
   const codeRanges = code.map(s => [s.va, s.va + s.data.length]).sort((a,b) => a[0]-b[0]);
 
+  const directories = u32(opt+92);
+  if (96 + 8*directories > size) throw Error('Truncated PE data directories');
   function directory(index) {
-    if (index >= u32(opt+92) || 104 + index*8 > size) return [0, 0];
+    if (index >= directories) return [0, 0];
     const offset = opt + 96 + index*8;
     const rva = u32(offset), len = u32(offset+4);
-    if (!rva || !len) return [0, 0];
+    if (!rva && !len) return [0, 0];
+    if (!rva || !len) throw Error('Incomplete PE directory');
     if (len > bytes.length || rva + len > imageSize) throw Error('Invalid PE directory');
     return [imageBase+rva, imageBase+rva+len];
   }
@@ -69,23 +72,39 @@ export function parsePe32(bytes) {
     }
   }
   const [iat, iatEnd] = directory(12);
-  for (let va = iat; va+4 <= iatEnd; va += 4) iats.add(va);
-  if (!iats.size) {
-    const [imports, end] = directory(1);
-    for (let desc = imports; desc+20 <= end; desc += 20) {
+  if (iat) {
+    if ((iatEnd-iat) % 4) throw Error('Truncated PE IAT');
+    offsetOf(iat, iatEnd-iat);
+    for (let va = iat; va < iatEnd; va += 4) iats.add(va);
+  }
+  const [imports, importEnd] = directory(1);
+  if (imports) {
+    for (let desc = imports; ; desc += 20) {
+      if (desc+20 > importEnd) throw Error('Truncated PE import descriptors');
+      offsetOf(desc, 20);
       const thunk = word(desc+16);
-      if (!thunk) break;
+      if (!thunk) {
+        if (word(desc) || word(desc+4) || word(desc+8) || word(desc+12))
+          throw Error('Invalid PE import descriptor');
+        break;
+      }
+      if (iat && !iats.has(imageBase+thunk)) throw Error('Import outside PE IAT');
       for (let va = imageBase+thunk; !iats.has(va) && word(va); va += 4) iats.add(va);
     }
   }
   const [reloc, end] = directory(5);
-  for (let pos = reloc; pos+8 <= end;) {
+  for (let pos = reloc; pos < end;) {
+    if (pos+8 > end) throw Error('Truncated relocation block');
     const page = word(pos), length = word(pos+4);
     if (!page && !length) break;
     if (length < 8 || length % 2 || pos + length > end) throw Error('Invalid relocation block');
     for (let i = pos+8; i < pos+length; i += 2) {
       const fix = u16(offsetOf(i, 2));
-      if (fix >>> 12 === 3) relocations.add(imageBase + page + (fix & 4095));
+      if (fix >>> 12 === 3) {
+        const site = page + (fix & 4095);
+        if (site+4 > imageSize) throw Error('Invalid relocation target');
+        relocations.add(imageBase + site);
+      }
     }
     pos += length;
   }

@@ -1,18 +1,6 @@
 #ifndef I76_PLAYABLE_ANET_H
 #define I76_PLAYABLE_ANET_H
-/* Locked Phase 5 ABI — Clean-Room ActiveNet (anet2.dll / anetdll.dll) Bridge.
- * Implemented by:
- *   - src/native/playable_anet.c        (Slice 5A)
- *   - web/net/playable_net.mjs          (Slice 5B)
- *   - tools/lift/test_playable_anet.c   (Slice 5A)
- *
- * Bridges all ActiveNet imports used by Nitro Pack (anet2.dll: nitro.exe +
- * nitshell.dll) and Base Interstate '76 (anetdll.dll: i76.exe + i76shell.dll)
- * onto an asynchronous message-passing transport (WebRTC P2P DataChannels in
- * the browser, or in-process / loopback channels in native tests).
- *
- * ZERO blocking sockets inside C; ZERO Activision binary code.
- */
+/* Both ActiveNet DLLs need nonblocking transport. Peer events arrive asynchronously. */
 #include "playable_dispatch.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -54,8 +42,6 @@ typedef void (*PlayableAnetTxCb)(
 PlayableAnet *playable_anet_create(PlayableRuntime *rt);
 void playable_anet_destroy(PlayableAnet *anet);
 
-/* Register all anet2.dll and anetdll.dll imports on rt->dispatch
- * (overrides the Phase 1 unavailable stubs in playable_win32.c). */
 void playable_anet_register(PlayableRuntime *rt);
 
 /* Set outbound wire callback (browser Worker forwards to WebRTC mesh). */
