@@ -1,4 +1,6 @@
+/** @import { NetUiOptions } from '../../types/net' */
 // Keep all modal styles local so this works in both playable shells.
+/** @param {NetUiOptions} options */
 export function createNetUi({
   netBridge: net, toolbarEl, containerEl = document.body, initialRoomCode, onLog, onOpen, onClose,
 }) {
@@ -74,9 +76,14 @@ export function createNetUi({
       <div class="note" id="net-stats"></div></div><button id="net-disconnect">Disconnect</button></div>
     <div class="note">Once connected, open Multi-Melee → Host or Join → IPX (instant P2P) inside the game!</div>`;
   containerEl.append(dialog);
-  const el = name => dialog.querySelector('#net-' + name);
-  const notice = dialog.querySelector('[role=status]');
-  const controls = dialog.querySelectorAll('.panel button, .panel input, .panel textarea');
+  /** @overload @param {'code'} name @returns {HTMLInputElement} */
+  /** @overload @param {'offer-code'|'answer-code'|'manual'} name @returns {HTMLTextAreaElement} */
+  /** @overload @param {string} name @returns {HTMLElement} */
+  function el(name) {
+    return /** @type {HTMLElement} */ (dialog.querySelector('#net-' + name));
+  }
+  const notice = /** @type {HTMLElement} */ (dialog.querySelector('[role=status]'));
+  const controls = /** @type {NodeListOf<HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement>} */ (dialog.querySelectorAll('.panel button, .panel input, .panel textarea'));
   let action = 0, timer, pending = false, firstPeer = true;
   function busy(value) {
     pending = value;
@@ -136,7 +143,7 @@ export function createNetUi({
     cancel();
     dialog.close();
     if (onClose) onClose();
-    else (document.querySelector('#screen') || button).focus({ preventScroll: true });
+    else (/** @type {HTMLCanvasElement} */ (document.querySelector('#screen')) || button).focus({ preventScroll: true });
   }
   button.onclick = open;
   el('close').onclick = close;
@@ -192,21 +199,22 @@ export function createNetUi({
       if (action === id) notice.textContent = result || '';
     } catch (err) {
       if (action === id) {
-        notice.textContent = err.message;
-        if (!dialog.open) onLog?.('Multiplayer: ' + err.message);
+        const message = err instanceof Error ? err.message : String(err);
+        notice.textContent = message;
+        if (!dialog.open) onLog?.('Multiplayer: ' + message);
       }
     } finally {
       if (id === action) busy(false);
       render();
       // Disabling the submitter blurs it. Respect focus moved during the request.
       if (id === action && dialog.open && document.activeElement === document.body) {
-        (dialog.contains(trigger) && trigger.getClientRects().length ? trigger : el('close')).focus();
+        (trigger instanceof HTMLElement && dialog.contains(trigger) && trigger.getClientRects().length ? trigger : el('close')).focus();
       }
     }
   }
   el('host').onclick = () => run(async () => { await net.hostRoom(); }, 'Hosting…');
   const join = () => run(async () => { await net.joinRoom(el('code').value); });
-  dialog.querySelector('form').onsubmit = e => { e.preventDefault(); join(); };
+  /** @type {HTMLFormElement} */ (dialog.querySelector('form')).onsubmit = e => { e.preventDefault(); join(); };
   el('copy-link').onclick = () => copy(net.inviteUrl);
   const offer = el('offer-code'), answer = el('answer-code');
   el('offer').onclick = () => run(async id => {

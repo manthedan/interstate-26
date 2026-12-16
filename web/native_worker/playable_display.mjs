@@ -26,6 +26,7 @@ function buffer(width, height) {
   return element;
 }
 
+/** @returns {[number, number, number, number]} */
 function viewport(canvas) {
   const width = Math.min(canvas.width, Math.round(canvas.height * 4 / 3));
   const height = Math.min(canvas.height, Math.round(canvas.width * 3 / 4));
@@ -96,8 +97,10 @@ function renderer(gl) {
   return { draw, destroy };
 }
 
+/** @param {HTMLCanvasElement} canvas */
 export function createPlayableDisplay(canvas) {
   const options = { alpha: false, antialias: false, depth: false };
+  /** @type {HTMLCanvasElement | OffscreenCanvas | null} */
   let stage = buffer(canvas.width, canvas.height);
   let gl, gpu;
   try {
@@ -106,19 +109,19 @@ export function createPlayableDisplay(canvas) {
   } catch {
     // Context creation or program linking failed. Use a fresh 2D surface.
   }
-  const sink = gpu && stage.transferToImageBitmap && canvas.getContext('bitmaprenderer', options);
-  const output = sink ? null : canvas.getContext('2d', options);
+  const sink = gpu && 'transferToImageBitmap' in stage && canvas.getContext('bitmaprenderer', options);
+  const output = sink ? null : /** @type {CanvasRenderingContext2D | null} */ (canvas.getContext('2d', options));
   if (!sink && !output) throw Error('No canvas output context');
   let ctx, source, sourceCtx, image, pixels, paletteSeq;
   const lut = new Uint32Array(256);
   const rgba = new Uint8Array(lut.buffer);
 
   function fallback() {
-    stage.removeEventListener('webglcontextlost', fallback);
+    stage?.removeEventListener('webglcontextlost', fallback);
     gpu?.destroy();
     gpu = gl = null;
     stage = sink ? buffer(canvas.width, canvas.height) : canvas;
-    ctx = output || stage.getContext('2d', options);
+    ctx = output || stage?.getContext('2d', options);
   }
   if (gpu) stage.addEventListener('webglcontextlost', fallback);
   else fallback();
@@ -126,7 +129,7 @@ export function createPlayableDisplay(canvas) {
   function draw2D(indices, palette, width, height, seq, [x, y, w, h]) {
     if (!image || image.width !== width || image.height !== height) {
       source = buffer(width, height);
-      sourceCtx = source.getContext('2d', options);
+      sourceCtx = /** @type {CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D} */ (source.getContext('2d', options));
       image = sourceCtx.createImageData(width, height);
       pixels = new Uint32Array(image.data.buffer);
     }
@@ -149,8 +152,15 @@ export function createPlayableDisplay(canvas) {
   const costs = new Float64Array(120);
   const times = new Float64Array(costs.length);
   let frames = 0, width = 0, height = 0, destroyed = false;
+  /**
+   * @param {Uint8Array} indices
+   * @param {Uint8Array} palette
+   * @param {number} w
+   * @param {number} h
+   * @param {number} [seq]
+   */
   function present(indices, palette, w, h, seq) {
-    if (destroyed) return;
+    if (destroyed || !stage) return;
     if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 ||
         indices.length < w * h || palette.length < 1024) throw RangeError('Invalid indexed frame');
     const start = performance.now();
@@ -160,8 +170,8 @@ export function createPlayableDisplay(canvas) {
     const area = viewport(canvas);
     if (gpu) gpu.draw(indices, palette, w, h, seq, area);
     else draw2D(indices, palette, w, h, seq, area);
-    if (sink) sink.transferFromImageBitmap(stage.transferToImageBitmap());
-    else if (gpu) output.drawImage(stage, 0, 0);
+    if (sink) sink.transferFromImageBitmap(/** @type {OffscreenCanvas} */ (stage).transferToImageBitmap());
+    else if (gpu && output) output.drawImage(stage, 0, 0);
     width = w;
     height = h;
     times[frames % costs.length] = start;
@@ -176,7 +186,7 @@ export function createPlayableDisplay(canvas) {
     return { mode: getMode(), frames, fps, p95Ms, width, height };
   }
   function destroy() {
-    if (destroyed) return;
+    if (destroyed || !stage) return;
     destroyed = true;
     stage.removeEventListener('webglcontextlost', fallback);
     gpu?.destroy();

@@ -890,6 +890,7 @@ ${film}
 }
 
 async function webgpu(canvas, device, onLog) {
+  if (!navigator.gpu) throw Error('WebGPU unavailable');
   const format = navigator.gpu.getPreferredCanvasFormat();
   const module = device.createShaderModule({
     code: `
@@ -1109,6 +1110,7 @@ ${film}
   function createMirror() {
     const width = mirrorWidth, height = mirrorHeight;
     const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d');
+    if (!ctx) throw Error('No readback context');
     const image = ctx.createImageData(width, height);
     const color = device.createTexture({ size: [width, height], format: 'rgba8unorm',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
@@ -1116,7 +1118,7 @@ ${film}
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     return {
       view: color.createView(), depth: target(width, height, 'depth24plus', 1).createView(),
-      busy: false, source: null,
+      busy: false, source: /** @type {OffscreenCanvas | null} */ (null),
       copy(encoder) {
         encoder.copyTextureToBuffer({ texture: color }, { buffer: pixels, bytesPerRow: width * 4 }, [width, height]);
       },
@@ -1446,6 +1448,7 @@ function caltropField(t, bounds, terrain) {
 
 // In full HD, gently lower the steep F2 camera around its subject to reveal
 // the horizon and rear tires, smoothly clamping above terrain with zero snap.
+/** @param {{chasePitch: number} | null} state */
 function chaseView(camera, player, terrain, dt = 0.016, state = null) {
   if (camera.mode !== 7 || !player) {
     if (state) state.chasePitch = 0;
@@ -1535,6 +1538,11 @@ function cameraBlock(a, camera, sky, time, w, h, ox, oz, muzzle) {
   a[66] = oz;
 }
 
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {{preferWebGpu?: boolean, onLog?(message: string): void}} options
+ * @returns {Promise<import('../../types/hd').HdRenderer>}
+ */
 export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = () => {} } = {}) {
   let api, device;
   if (preferWebGpu && navigator.gpu) {
@@ -1738,6 +1746,11 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
     textures.set(image, resource);
     return resource;
   }
+  /**
+   * @param {boolean | 2} casts
+   * @param {import("../../types/hd").RenderMesh | null} mesh
+   * @param {import("../../types/hd").DrawGroup | null} group
+   */
   function draw(batch, kind, t, casts = true, mesh = null, n = 0, group = null) {
     const animated = !group && batch?.instances && batch.count != null;
     if (!mesh) {
@@ -1749,6 +1762,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
       }
       n = batch.indices?.length ?? batch.vertexCount ?? batch.vertices.length / 12;
     }
+    if (!mesh) return;
     const d = (draws[count++] ??= {});
     d.kind = kind;
     d.road = kind === 2 || !!group?.half;
@@ -1787,7 +1801,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
     a[k + 70] = metal[kind];
     a[k + 71] = 0;
     if (batch?.emissive) a.set(batch.emissive, k + 72);
-    if (mesh.stream) {
+    if (mesh.stream && mesh.length) {
       for (let i = 0; i < mesh.length; i++) a[k + headerSize + i] = mesh.stream[i];
     }
     if (animated) {
@@ -2069,6 +2083,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
     backend: api.backend,
     // Labs pipelines are created lazily during the first draw. WebGPU
     // reports shader validation failures asynchronously, after submission.
+    /** @this {import('../../types/hd').HdRenderer} */
     async validateStyle(scene, now, options) {
       if (api.backend !== 'webgpu') return this.render(scene, now, options);
       const style = options?.style;
@@ -2155,7 +2170,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
       const eye = camera.eye;
       stats.cameraMode = camera.mode;
       stats.playerWheels = 0;
-      const preset = Object.hasOwn(skies, options.lightingPreset) ? options.lightingPreset : 'mission';
+      const preset = options.lightingPreset && Object.hasOwn(skies, options.lightingPreset) ? options.lightingPreset : 'mission';
       stats.lightingPreset = preset;
       const light = preset === 'mission' ? sky : (lighting[preset] ??= { ...sky, ...skies[preset] });
       cameraBlock(
@@ -2171,7 +2186,7 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
       );
       const pos = telemetry?.playerPos;
       const heading = ((telemetry?.chassisHeadingDeg ?? telemetry?.headingDeg ?? 0) * Math.PI) / 180;
-      const style = options.style;
+      const style = options.style ?? 'cinema';
       const gpu = api.backend === 'webgpu';
       stats.style = style === 'comic' || (gpu && (experiments.has(style) || STYLIZED_MODES.includes(style)))
         ? style : 'cinema';
@@ -2211,10 +2226,11 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
         if (model && e.isPlayerPart && e.classId === 62 && /[lr]wl/.test(e.asset)) stats.playerWheels++;
         return model;
       }
-      if (experiments.has(stats.style)) {
+      const experiment = experiments.get(stats.style);
+      if (experiment && device) {
         let entry = renderers.get(style);
         if (!entry) {
-          const renderer = experiments.get(style)({ device, canvas, format: api.format });
+          const renderer = experiment({ device, canvas, format: api.format });
           renderer.setAssets(archive);
           renderer.setWorld(world);
           renderers.set(style, entry = { renderer });

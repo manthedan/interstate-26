@@ -10,6 +10,11 @@ const newCode = () => Array.from({ length: 4 }, () => alphabet[randomInt(alphabe
 
 // RFC 6455, text messages only. No extensions negotiated. Bound fragmented
 // messages as well as individual frames and disconnect slow consumers.
+/**
+ * @param {import('node:http').Socket} socket
+ * @param {(text: string) => void} onText
+ * @param {() => void} onLeave
+ */
 function websocket(socket, onText, onLeave) {
   let buffer = Buffer.alloc(0), fragments = null, size = 0, ended = false;
   function leave() {
@@ -104,8 +109,10 @@ function websocket(socket, onText, onLeave) {
   return client;
 }
 
+/** @param {import('node:http').Server} httpServer */
 export function attachSignalServer(httpServer, { path = '/signal', allowRelay = true } = {}) {
   const rooms = new Map(), clients = new Set();
+  /** @type {import('node:http').Upgrade} */
   function upgrade(req, socket, head) {
     if (req.url.split('?')[0] !== path) {
       if (httpServer.listenerCount('upgrade') === 1) socket.destroy();
@@ -113,8 +120,8 @@ export function attachSignalServer(httpServer, { path = '/signal', allowRelay = 
     }
     const h = req.headers, key = h['sec-websocket-key'];
     if (req.method !== 'GET' || h.upgrade?.toLowerCase() !== 'websocket' ||
-        !/\bupgrade\b/i.test(h.connection) || h['sec-websocket-version'] !== '13' ||
-        !/^[a-zA-Z0-9+/]{22}==$/.test(key)) {
+        !/\bupgrade\b/i.test(h.connection ?? '') || h['sec-websocket-version'] !== '13' ||
+        !/^[a-zA-Z0-9+/]{22}==$/.test(key ?? '')) {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
       return;
     }

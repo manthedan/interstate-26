@@ -1,7 +1,11 @@
+/** @import { PageMessage, WorkerPort, WorkerContext, Session } from '../../types/worker' */
 import { createOverlayStore, hydrateToEmscriptenFS } from './playable_idb.mjs';
 import { createAudioProducer, createAudioPump } from './playable_audio.mjs';
 import { nextSession } from './playable_session.mjs';
 
+// This entry runs in a dedicated worker, independently of the page DOM.
+const port = /** @type {WorkerPort} */ (/** @type {unknown} */ (self));
+/** @type {Session} */
 let session = 'idle';
 
 // SharedArrayBuffer input mailbox layout (4096 bytes):
@@ -15,6 +19,21 @@ let session = 'idle';
 const CTRL_WORDS = 16;
 const MAX_FRAME_PIXELS = 1024 * 768;
 
+/**
+ * @overload
+ * @param {'pe32_discover.mjs'} name
+ * @returns {Promise<typeof import('../recomp/pe32_discover.mjs')>}
+ */
+/**
+ * @overload
+ * @param {'recomp_x86_wasm.mjs'} name
+ * @returns {Promise<typeof import('../recomp/recomp_x86_wasm.mjs')>}
+ */
+/**
+ * @overload
+ * @param {'x86_decode.mjs'} name
+ * @returns {Promise<typeof import('../recomp/x86_decode.mjs')>}
+ */
 async function importRecompModule(name) {
   try {
     return await import(`./recomp/${name}`);
@@ -23,6 +42,7 @@ async function importRecompModule(name) {
   }
 }
 
+/** @param {'hd_scene_extract.mjs'} name @returns {Promise<typeof import('../hd/hd_scene_extract.mjs')>} */
 async function importHdModule(name) {
   try {
     return await import(`./hd/${name}`);
@@ -31,6 +51,7 @@ async function importHdModule(name) {
   }
 }
 
+/** @param {'playable_net.mjs'} name @returns {Promise<typeof import('../net/playable_net.mjs')>} */
 async function importNetModule(name) {
   try {
     return await import(`./net/${name}`);
@@ -46,6 +67,13 @@ function writeAssetToMemfs(mod, relPath, bytes) {
   mod.FS.writeFile(dst, bytes, { canOwn: true });
 }
 
+/**
+ * @param {import('../../types/recomp').RecompCache} cache
+ * @param {typeof import('../recomp/pe32_discover.mjs').discoverPe32} discoverPe32
+ * @param {typeof import('../recomp/recomp_x86_wasm.mjs').compilePe32ToWasm} compilePe32ToWasm
+ * @param {Uint8Array} bytes
+ * @param {string | null} retryHash
+ */
 async function compileOrLoadCached(cache, discoverPe32, compilePe32ToWasm, compilerVersion, name, bytes, onStage, baseFrac, spanFrac, retryHash = null) {
   const t0 = performance.now();
   const sha256 = retryHash ?? await (await import('./playable_recomp_cache.mjs')).sha256Hex(bytes);
@@ -53,7 +81,7 @@ async function compileOrLoadCached(cache, discoverPe32, compilePe32ToWasm, compi
   try {
     if (!retryHash) cached = await cache.get(compilerVersion, name, sha256);
   } catch (e) {
-    self.postMessage({ kind: 'stderr', text: `Recomp cache read warning (${name}): ${e}` });
+    port.postMessage({ kind: 'stderr', text: `Recomp cache read warning (${name}): ${e}` });
   }
   if (cached?.wasmBytes?.byteLength) {
     onStage(`Loaded cached ${name} WASM`, baseFrac + spanFrac);
@@ -73,7 +101,7 @@ async function compileOrLoadCached(cache, discoverPe32, compilePe32ToWasm, compi
   try {
     await cache.put(compilerVersion, name, sha256, compiled.wasmBytes, compiled.stats);
   } catch (e) {
-    self.postMessage({ kind: 'stderr', text: `Recomp cache write warning (${name}): ${e}` });
+    port.postMessage({ kind: 'stderr', text: `Recomp cache write warning (${name}): ${e}` });
   }
   onStage(`Compiled ${name} (${(compiled.wasmBytes.byteLength / 1e6).toFixed(2)} MB)`, baseFrac + spanFrac);
   return {
@@ -85,6 +113,7 @@ async function compileOrLoadCached(cache, discoverPe32, compilePe32ToWasm, compi
   };
 }
 
+/** @param {WorkerContext} options */
 async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer, pendingEvictSmks, profile, exeName, musicTracks, recompInfo }) {
   const overlayStore = createOverlayStore({ profile });
   let sceneExtractor = null;
@@ -93,7 +122,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
       const { createSceneExtractor } = await importHdModule('hd_scene_extract.mjs');
       sceneExtractor = createSceneExtractor(mod);
     } catch (e) {
-      self.postMessage({ kind: 'stderr', text: `HD scene extractor unavailable: ${e}` });
+      port.postMessage({ kind: 'stderr', text: `HD scene extractor unavailable: ${e}` });
     }
   }
   let drainNetRx = null;
@@ -102,23 +131,23 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
       const netMod = await importNetModule('playable_net.mjs');
       drainNetRx = netMod.drainNetRxEvents;
     } catch (e) {
-      self.postMessage({ kind: 'stderr', text: `Net RX ring unavailable: ${e}` });
+      port.postMessage({ kind: 'stderr', text: `Net RX ring unavailable: ${e}` });
     }
   }
 
   mod.onPlayableMusic = (cmd, track, volume) => {
-    self.postMessage({ kind: 'music', cmd, track, volume });
+    port.postMessage({ kind: 'music', cmd, track, volume });
   };
   mod.onPlayableAnetTx = (channel, targetPeerId, msgType, ptr, len) => {
     const bytes = len > 0 ? mod.HEAPU8.slice(ptr, ptr + len) : new Uint8Array(0);
-    self.postMessage({ kind: 'anet-tx', channel, targetPeerId, msgType, bytes }, [bytes.buffer]);
+    port.postMessage({ kind: 'anet-tx', channel, targetPeerId, msgType, bytes }, [bytes.buffer]);
   };
 
   let snapshot = { files: new Map(), tombstones: new Set() };
   try {
     snapshot = await overlayStore.loadAll();
   } catch (e) {
-    self.postMessage({ kind: 'stderr', text: `IDB load warning: ${e}` });
+    port.postMessage({ kind: 'stderr', text: `IDB load warning: ${e}` });
   }
   const tombstones = [];
   hydrateToEmscriptenFS(mod.FS, '/overlay', snapshot, (rel) => tombstones.push(rel));
@@ -128,14 +157,14 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
   mod.onVfsDirty = (relPath, deleted) => {
     try {
       if (deleted) {
-        self.postMessage({ kind: 'vfs-dirty', path: relPath, deleted: true, bytes: null });
+        port.postMessage({ kind: 'vfs-dirty', path: relPath, deleted: true, bytes: null });
       } else {
         const full = '/overlay/' + relPath.replace(/^\/+/, '');
         const bytes = mod.FS.readFile(full).slice();
-        self.postMessage({ kind: 'vfs-dirty', path: relPath, deleted: false, bytes }, [bytes.buffer]);
+        port.postMessage({ kind: 'vfs-dirty', path: relPath, deleted: false, bytes }, [bytes.buffer]);
       }
     } catch (e) {
-      self.postMessage({ kind: 'stderr', text: `VFS dirty sync error (${relPath}): ${e}` });
+      port.postMessage({ kind: 'stderr', text: `VFS dirty sync error (${relPath}): ${e}` });
     }
   };
 
@@ -156,7 +185,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
       else if (kind === 3) {
         const len = payload?.byteLength ?? 0;
         if (len > ANET_RX_CAP) return;
-        if (len) mod.HEAPU8.set(payload, anetRxPtr);
+        if (len && payload) mod.HEAPU8.set(payload, anetRxPtr);
         mod._playable_net_rx(a, b, len ? anetRxPtr : 0, len, nowMs);
       }
     }, anetRxScratch);
@@ -233,7 +262,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
             : false;
         }
       } catch (e) {
-        self.postMessage({ kind: 'stderr', text: `HD extract error: ${e}` });
+        port.postMessage({ kind: 'stderr', text: `HD extract error: ${e}` });
       }
     }
     if (hasFrame) {
@@ -263,7 +292,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
       };
     }
     Atomics.store(ctrl, 0, 1);
-    self.postMessage({
+    port.postMessage({
       kind: 'frame', hasFrame, simStepMs, fastSimActive: fastSimActive && activeGeneration !== null,
       nowMs, frameSeq, frame: frameMsg, hdScene, audio: aStats, media: mediaStats, anet: anetStats,
     }, transfer);
@@ -311,13 +340,14 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
   }
   drainInboundNet(1);
   session = nextSession(session, 'ready');
-  self.postMessage({ kind: 'ready', recomp: recompInfo || null });
+  port.postMessage({ kind: 'ready', recomp: recompInfo || null });
   stepStart = performance.now();
   const rc = mod._playable_run();
   const err = mod.ccall('playable_last_error', 'string', [], []);
-  self.postMessage({ kind: 'done', code: rc, error: err || null });
+  port.postMessage({ kind: 'done', code: rc, error: err || null });
 }
 
+/** @param {Extract<PageMessage, {kind: 'start'}>} data */
 async function startLegacyServerMode(data) {
   const { inputSab, audioSab, netRxSab, profile = 'nitro' } = data;
   const ctrl = new Int32Array(inputSab);
@@ -331,8 +361,8 @@ async function startLegacyServerMode(data) {
   const { default: PlayableCore } = await import('./playable.mjs');
   const mod = await PlayableCore({
     locateFile: (p) => new URL(p, import.meta.url).href,
-    print: (t) => self.postMessage({ kind: 'stdout', text: String(t) }),
-    printErr: (t) => self.postMessage({ kind: 'stderr', text: String(t) }),
+    print: (t) => port.postMessage({ kind: 'stdout', text: String(t) }),
+    printErr: (t) => port.postMessage({ kind: 'stderr', text: String(t) }),
   });
 
   mod.FS.mkdirTree('/assets');
@@ -345,7 +375,7 @@ async function startLegacyServerMode(data) {
     if (!res.ok) throw new Error(`asset fetch failed: ${row.path}`);
     writeAssetToMemfs(mod, row.path, new Uint8Array(await res.arrayBuffer()));
     if ((i & 7) === 0 || i + 1 === meta.assets.length) {
-      self.postMessage({ kind: 'load', loaded: i + 1, total: meta.assets.length });
+      port.postMessage({ kind: 'load', loaded: i + 1, total: meta.assets.length });
     }
   }
 
@@ -370,7 +400,7 @@ async function startLegacyServerMode(data) {
       else lazyMap.delete(key);
       return true;
     } catch (e) {
-      self.postMessage({ kind: 'stderr', text: `Lazy asset load error (${actual}): ${e}` });
+      port.postMessage({ kind: 'stderr', text: `Lazy asset load error (${actual}): ${e}` });
       return false;
     }
   };
@@ -383,13 +413,15 @@ async function startLegacyServerMode(data) {
   });
 }
 
+/** @param {Extract<PageMessage, {kind: 'start-local'}>} data */
 async function startLocalRecompMode(data) {
   const tTotal0 = performance.now();
   const { inputSab, audioSab, netRxSab, profile = 'nitro', pkg } = data;
   const ctrl = new Int32Array(inputSab);
   const evBuf = new Int32Array(inputSab, CTRL_WORDS * 4);
   const audioProducer = createAudioProducer(audioSab);
-  const progress = (stage, fraction) => self.postMessage({ kind: 'progress', stage, fraction });
+  /** @param {string} stage @param {number | null} fraction */
+  const progress = (stage, fraction) => port.postMessage({ kind: 'progress', stage, fraction });
 
   progress('Loading WASM runtime modules…', 0.04);
   const [
@@ -565,8 +597,8 @@ async function startLocalRecompMode(data) {
   progress('Linking WASM modules…', 0.68);
   const mod = await PlayableRuntimeCore({
     locateFile: (p) => new URL(p, import.meta.url).href,
-    print: (t) => self.postMessage({ kind: 'stdout', text: String(t) }),
-    printErr: (t) => self.postMessage({ kind: 'stderr', text: String(t) }),
+    print: (t) => port.postMessage({ kind: 'stdout', text: String(t) }),
+    printErr: (t) => port.postMessage({ kind: 'stderr', text: String(t) }),
   });
 
   const envImports = { memory: mod.wasmMemory };
@@ -583,7 +615,7 @@ async function startLocalRecompMode(data) {
       return await link();
     } catch (e) {
       if (!res.hit) throw e;
-      self.postMessage({ kind: 'stderr', text: `Invalid cached WASM (${name}), recompiling: ${e}` });
+      port.postMessage({ kind: 'stderr', text: `Invalid cached WASM (${name}), recompiling: ${e}` });
       Object.assign(res, await compileOrLoadCached(cache, discoverPe32, res === exeRes ? compileExe : compilePe32ToWasm,
         res === exeRes ? exeVersion : COMPILER_VERSION, name, bytes, progress, 0.68, 0, res.sha256));
       return link();
@@ -658,6 +690,7 @@ async function startLocalRecompMode(data) {
   } else {
     for (let i = 0; i < totalPreload; i++) {
       const row = pkg.preloadFiles[i];
+      if (!row.file) throw Error(`Missing local file: ${row.path}`);
       const bytes = new Uint8Array(await row.file.arrayBuffer());
       writeAssetToMemfs(mod, row.path, bytes);
       preloadBytesDone += bytes.byteLength;
@@ -710,7 +743,7 @@ async function startLocalRecompMode(data) {
       else lazyMap.delete(key);
       return true;
     } catch (e) {
-      self.postMessage({ kind: 'stderr', text: `Local lazy read error (${row.path}): ${e}` });
+      port.postMessage({ kind: 'stderr', text: `Local lazy read error (${row.path}): ${e}` });
       return false;
     }
   };
@@ -738,7 +771,7 @@ async function startLocalRecompMode(data) {
   });
 }
 
-self.onmessage = async ({ data }) => {
+port.onmessage = async (/** @type {MessageEvent<PageMessage>} */ { data }) => {
   if (data?.kind !== 'start' && data?.kind !== 'start-local') return;
   // Ignore duplicate starts even while the first start is awaiting I/O.
   const next = nextSession(session, 'start');
@@ -752,7 +785,7 @@ self.onmessage = async ({ data }) => {
       await startLegacyServerMode(data);
     }
   } catch (error) {
-    self.postMessage({ kind: 'error', message: String(error?.stack || error) });
+    port.postMessage({ kind: 'error', message: error instanceof Error ? error.stack || error.message : String(error) });
   } finally {
     session = nextSession(session, 'end');
   }

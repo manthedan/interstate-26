@@ -140,6 +140,7 @@ export function createMaterialState({ fs, read, u, f, pointer, stringAt, protect
     return result;
   }
 
+  /** @param {import('../../types/hd').MaterialTelemetry} telemetry */
   function updateWheels(dt,cars,aircraft,parts,entity,telemetry) {
     const nextWheels = new Map();
     const { wheelContacts } = telemetry;
@@ -200,13 +201,16 @@ export function createMaterialState({ fs, read, u, f, pointer, stringAt, protect
     wheels = nextWheels;
   }
 
+  /** @returns {import('../../types/hd').MaterialTelemetry} */
   function update(now, entities, roots, entity, aircraft, camera) {
     if (now < previousTime) {
       wheels.clear(); sources.clear(); owners.clear(); history.clear(); serial = 0;
     }
     const dt = now - previousTime;
     previousTime = now;
-    const cars = new Map(), parts = new Map(), telemetry = { wheelContacts:[] };
+    const cars = new Map(), parts = new Map();
+    /** @type {import('../../types/hd').MaterialTelemetry} */
+    const telemetry = { wheelContacts:[] };
     const nextSources = new Map(), nextOwners = new Map();
     for (const root of aircraft?.size ? [...roots,...aircraft.values()] : roots) {
       if (!read(root.id,116)) continue;

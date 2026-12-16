@@ -73,6 +73,7 @@ function measure(images) {
   };
 }
 
+/** @param {import('../../types/hd').I76Archive} archive */
 export function deriveMissionLighting(world = {}, archive) {
   const source = world.sky ?? {};
   const { sky, list } = artwork(world, archive);

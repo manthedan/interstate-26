@@ -1,3 +1,4 @@
+/** @import { GamepadOptions } from '../../types/worker' */
 // Nitro input.map uses non-extended arrows (keypad) for driving. Extended
 // arrows move the camera. Control inhibits driving and weapon_fire, so use
 // hardpoint2_fire for secondary fire (the installed weapon varies by car).
@@ -30,6 +31,7 @@ function findPad() {
 
 // Poll once per animation frame. onKey(code, down) uses KeyboardEvent.code
 // and a boolean, so the page can share its KEY_MAP and worker event queue.
+/** @param {GamepadOptions} options */
 export function createGamepadBridge({ onKey, onAction, onStatus } = {}) {
   const held = new Set();
   const starts = new Map();

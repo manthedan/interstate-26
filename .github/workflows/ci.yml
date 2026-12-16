@@ -19,6 +19,8 @@ jobs:
         with:
           node-version: '22'
       - run: python3 -B tools/lift/check_playable_garden.py
+      - run: npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.json
+      - run: npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.server.json
       - run: python3 tools/lift/build_runtime_wasm.py
       - run: python3 tools/lift/build_static_site.py --out dist
       - run: bash tools/test_site.sh

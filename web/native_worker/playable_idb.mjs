@@ -75,6 +75,7 @@ function memoryBackend(map, name, profile) {
   }
 }
 
+/** @returns {import('../../types/worker').OverlayStore} */
 export function createOverlayStore({
   dbName = 'i76-playable-overlay', profile = 'nitro', idb = globalThis.indexedDB,
 } = {}) {
@@ -111,6 +112,12 @@ function overlayPath(root, path) {
   return root.replace(/\/+$/, '') + '/' + relative(path)
 }
 
+/**
+ * @param {RuntimeModule['FS']} fs
+ * @param {string} overlayRoot
+ * @param {Awaited<ReturnType<import('../../types/worker').OverlayStore['loadAll']>>} snapshot
+ * @param {(path: string) => void} addTombstoneFn
+ */
 export function hydrateToEmscriptenFS(fs, overlayRoot, snapshot, addTombstoneFn) {
   for (const [path, bytes] of snapshot.files) {
     const full = overlayPath(overlayRoot, path)
@@ -123,6 +130,12 @@ export function hydrateToEmscriptenFS(fs, overlayRoot, snapshot, addTombstoneFn)
 // Snapshot synchronously at fflush/close, before another guest operation can
 // mutate MEMFS. Serialize each path independently and retain only its newest
 // pending change. Callers can await onDirty.flush() at a checkpoint.
+/**
+ * @param {import('../../types/worker').OverlayStore} store
+ * @param {(error: unknown, path: string) => void} onError
+ * @param {RuntimeModule['FS']} fs
+ * @param {string} overlayRoot
+ */
 export function attachDirtySync(fs, overlayRoot, store, onError = () => {}) {
   const active = new Map()
   const pending = new Map()

@@ -1,3 +1,5 @@
+/** @import { HdModules, GuestSurface, Presentation } from '../../types/hd' */
+/** @template {keyof HdModules} K @param {K} name @returns {Promise<HdModules[K]>} */
 async function importHd(name) {
   try {
     return await import(`./hd/${name}`);
@@ -48,11 +50,13 @@ function needsArchiveFile(relPath) {
 }
 
 // Split and the optional classic HUD both sample the original canvas.
+/** @param {import('../../types/hd').ControllerState} hd */
 export function canHideSoftwareFrame(hd) {
   return hd.mode === 'hd' && hd.renderingHd && hd.active3d &&
     hd.hudStyle !== 'classic' && !hd.mapOpen && !hd.mapPending && !hd.error;
 }
 
+/** @param {string} phase @param {'init'|'destroy'|'ready'|'fail'} event */
 export function nextRenderer(phase, event) {
   if (event === 'destroy') return 'destroyed';
   switch (phase) {
@@ -69,6 +73,7 @@ export function nextRenderer(phase, event) {
 
 // The guest owns the surface, independently of the user's view preference.
 // A media-only yield may supersede the last extracted 3D scene.
+/** @returns {GuestSurface} @param {import('../../types/hd').HdScene | null} scene @param {string} smack */
 export function guestSurface(scene, smack) {
   if (smack) return 'movie';
   if (!scene?.active3d) return 'menu';
@@ -76,6 +81,15 @@ export function guestSurface(scene, smack) {
   return scene.mapOpen ? 'map' : 'drive';
 }
 
+/**
+ * @param {GuestSurface} surface
+ * @param {string} mode
+ * @param {boolean} ready
+ * @param {boolean} atlasReady
+ * @param {unknown} override
+ * @param {boolean} paused
+ * @returns {Presentation}
+ */
 export function presentation(surface, mode, ready, atlasReady, override, paused) {
   switch (surface) {
     case 'movie': return !override ? 'classic' : paused ? 'movie-paused' : 'movie';
@@ -87,6 +101,7 @@ export function presentation(surface, mode, ready, atlasReady, override, paused)
   }
 }
 
+/** @param {import('../../types/hd').ControllerOptions} options */
 export function createHdController({
   stageEl,
   classicCanvas,
@@ -115,7 +130,7 @@ export function createHdController({
   let viewMode = VIEW_MODES.includes(initialMode) ? initialMode : 'classic';
   let renderStyle = RENDER_STYLES.includes(initialRenderStyle) ? initialRenderStyle : 'cinema';
   let lightingPreset = LIGHTING_PRESETS.includes(initialLighting) ? initialLighting : 'mission';
-  let fleetMode = FLEETS.includes(initialFleetMode) ? initialFleetMode : 'enhanced';
+  let fleetMode = initialFleetMode && FLEETS.includes(initialFleetMode) ? initialFleetMode : 'enhanced';
   let packRequest, modeRequest = 0, styleRequest = 0;
   let validStyle = 'cinema', validating = false;
   let hudStyle = 'hd';
@@ -138,6 +153,7 @@ export function createHdController({
   let lazyTerrainRows = new Map();
   let loadingTerrainKeys = new Set();
   let latestScene = null;
+  /** @type {GuestSurface} */
   let surface = 'menu';
   let smack = '', movieUrl = '';
   let rafId = 0;
@@ -170,6 +186,7 @@ export function createHdController({
     if (localStorage.getItem('i76-camera') === 'classic') cameraMode = 'classic';
   } catch {}
 
+  /** @type {import('../../types/hd').ControllerState} */
   const state = {
     get mode() { return viewMode; },
     get phase() { return phase; },
@@ -340,7 +357,7 @@ export function createHdController({
       } catch (err) {
         if (destroyed()) return false;
         phase = nextRenderer(phase, 'fail');
-        state.error = String(err?.message || err);
+        state.error = err instanceof Error ? err.message : String(err);
         renderer?.destroy();
         renderer = null;
         onStateChange({ ...state });
@@ -753,7 +770,8 @@ export function createHdController({
     } catch (err) {
       if (!signal.aborted) {
         candidate?.clear();
-        if (err.name !== 'AbortError') onNotice('Pack unchanged: ' + err.message);
+        if (!(err instanceof Error && err.name === 'AbortError'))
+          onNotice('Pack unchanged: ' + (err instanceof Error ? err.message : String(err)));
       }
     } finally {
       clearTimeout(timer);
@@ -784,6 +802,7 @@ export function createHdController({
     present();
   }
 
+  /** @param {import('../../types/hd').HdScene} scene @param {number} wallMs */
   function onSceneFrame(scene, wallMs) {
     if (destroyed() || !scene) return;
     if (scene.missionGen && scene.missionGen !== lastMissionGen) {
@@ -891,12 +910,13 @@ export function createHdController({
   if (btnHdPack && inputHdPack) {
     btnHdPack.onclick = () => {
       if (packRequest) return cancelPack();
-      if (!window.showDirectoryPicker) return inputHdPack.click();
+      const pick = window.showDirectoryPicker?.bind(window);
+      if (!pick) return inputHdPack.click();
       return loadPackFiles(async signal => {
         let handle;
-        try { handle = await window.showDirectoryPicker({ mode: 'read' }); }
+        try { handle = await pick({ mode: 'read' }); }
         catch (err) {
-          if (err.name !== 'AbortError' && !signal.aborted) {
+          if (!(err instanceof Error && err.name === 'AbortError') && !signal.aborted) {
             cancelPack();
             inputHdPack.click();
           }

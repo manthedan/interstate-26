@@ -10,6 +10,7 @@ function unit(v, fallback) {
 
 // Render an ordinary rear-facing view with the player chain excluded.
 // The compositor reverses X once. Aim for a 4:1 render target.
+/** @returns {import('../../types/hd').Camera} */
 export function computeMirrorCamera(scene = {}) {
   const camera = scene.camera ?? {},
     t = scene.telemetry ?? {};
@@ -25,6 +26,7 @@ export function computeMirrorCamera(scene = {}) {
   return { eye, right, up, forward, fovTanHalf: 0.34, mode: 1, usable: true };
 }
 
+/** @param {number} width @param {number} height @param {import('../../types/hd').HdScene} scene */
 export function cockpitLayout(width, height, scene) {
   const s = Math.min(width / 1280, height / 720);
   const part = scene?.entities?.find((e) => e.isPlayerPart && /51bdyt/i.test(e.asset));

@@ -1,8 +1,9 @@
+/** @import { Road, Terrain, RoadWorld, RoadZones, RoadRibbon, GeoModel, I76Archive } from '../../types/hd' */
 // World-space ground geometry. Mesh positions are relative to xform to keep
 // centimetre lift and UV detail at the far end of a 51 km map.
 export const surfaceLift = 0.1;
 const origin = (x, z) => [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, z];
-const base = name => String(name ?? '').toLowerCase().split(/[\\/]/).pop();
+const base = name => String(name ?? '').toLowerCase().split(/[\\/]/).pop() ?? '';
 const lot = /^\w{2}\d[_a]lot\d|^fs\w*_lot|^fs\w*lt_?\d|\blot\b/;
 const junction = /^i[cgjlmtxy]\d+[_a][adw]\d+/;
 const types = new Set(['asphalt', 'dirt', 'gravel', 'lot']);
@@ -12,9 +13,14 @@ function smooth(x) {
   return x * x * (3 - 2 * x);
 }
 
+/**
+ * @param {string | {texName: string, surfaceType?: string}} name
+ * @param {string} [surfaceType]
+ * @returns {string}
+ */
 export function classifySurfaceFromTexName(name, surfaceType) {
   if (typeof name === 'object' && name) return classifySurfaceFromTexName(name.texName, name.surfaceType);
-  if (types.has(surfaceType)) return surfaceType;
+  if (surfaceType && types.has(surfaceType)) return surfaceType;
   const key = base(name);
   if (lot.test(key)) return 'lot';
   if (/^[ri]\d+d|^i[cgjlmtxy]\d+[_a]d|dirt/.test(key)) return 'dirt';
@@ -23,6 +29,7 @@ export function classifySurfaceFromTexName(name, surfaceType) {
   return 'asphalt';
 }
 
+/** @param {{asset?: string, geoName?: string, name?: string, drivableSurface?: string|null} | null} entity */
 export function isDrivableSurface(entity) {
   const key = base(entity?.asset ?? entity?.geoName ?? entity?.name ?? entity);
   return !!entity?.drivableSurface || junction.test(key) || lot.test(key);
@@ -97,6 +104,7 @@ function gridIndices(vertices, cols, rows) {
 // Renderer contract: asphalt uses kind 2 and metre UVs. Loose surfaces
 // use kind 9 (stock texture * vertex tint), UVs in repeats, alpha = shoulder
 // coverage. Never send loose surfaces through the fissure/paint shader.
+/** @returns {RoadRibbon | null} @param {Road} road @param {Terrain | null} terrain */
 export function buildRoadRibbon(road, terrain, route = sampleRoute(road), joins = []) {
   if (route.length < 2) return null;
   const surface = classifySurfaceFromTexName(road), paved = surface === 'asphalt';
@@ -155,6 +163,7 @@ export function buildRoadRibbon(road, terrain, route = sampleRoute(road), joins 
     half, route, xform: origin(ox, oz) };
 }
 
+/** @param {RoadWorld} world @param {RoadZones} zones */
 export function buildRoadRibbons(world, zones) {
   const paths = (world?.roads ?? []).map(road => ({ road, route: zones?.routes.get(road) ?? sampleRoute(road) }))
     .filter(p => p.route.length > 1);
@@ -167,7 +176,8 @@ export function buildRoadRibbons(world, zones) {
   return paths.map(({road, route}) => {
     const joins = classifySurfaceFromTexName(road) === 'asphalt' ? [] :
       [route[0], route.at(-1)].map(meetsAsphalt);
-    return buildRoadRibbon(road, world.terrain, route, joins);
+    // The route length check above excludes the only null result.
+    return /** @type {RoadRibbon} */ (buildRoadRibbon(road, world.terrain, route, joins));
   });
 }
 
@@ -209,6 +219,11 @@ function tileGeometry(entity, model) {
 
 // Bake rotation and elevation once per placed instance. Keep GEO UV seams,
 // original normals and material/texture bindings. Never mutate archive meshes.
+/**
+ * @param {{asset?: string, xform: ArrayLike<number>}} entity
+ * @param {GeoModel} model
+ * @param {Terrain | null} terrain
+ */
 export function buildDrivableMesh(entity, model, terrain) {
   if (!model || !(isDrivableSurface(entity) || isDrivableSurface(model))) return null;
   const {triangles, steps: n} = tileGeometry(entity, model);
@@ -337,6 +352,7 @@ function contains(points, x, z, margin) {
 
 // Build once per mission. Pass the result to buildRoadRibbons(world, zones)
 // and createRoadSurfaceQuery(world, {zones}) to share the exact sampled path.
+/** @param {RoadWorld} world @param {I76Archive | undefined} archive @param {RoadRibbon[]} [ribbons] */
 export function buildDrivableExclusionZones(world, archive = world.archive, ribbons) {
   const corridors = [], junctions = [], lots = [], pads = [], tiles = [];
   const cells = new Map(), routes = new Map();
@@ -396,6 +412,7 @@ export function buildDrivableExclusionZones(world, archive = world.archive, ribb
 
 // Supply {archive} for mission placements or reuse {zones} from scenery.
 // Pads exclude props only. For tiles there is no centreline (distance 0).
+/** @param {RoadWorld} world */
 export function createRoadSurfaceQuery(world, opts = {}) {
   const zones = opts.zones ?? buildDrivableExclusionZones(world, opts.archive, opts.ribbons);
   function sampleSurfaceAt(x, z) {

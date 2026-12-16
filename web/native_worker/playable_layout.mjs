@@ -76,11 +76,11 @@ style.textContent = `
 `;
 document.head.append(style);
 
-const toolbar = document.querySelector('#toolbar');
-const settings = document.querySelector('#settings');
+const toolbar = /** @type {HTMLElement} */ (document.querySelector('#toolbar'));
+const settings = /** @type {HTMLElement} */ (document.querySelector('#settings'));
 // Reserve space beside the game, or above it on portrait screens, even
 // when the toolbar wraps or the live diagnostics are expanded.
-const player = document.querySelector('#player');
+const player = /** @type {HTMLElement} */ (document.querySelector('#player'));
 const observer = new ResizeObserver(() => {
   player.style.setProperty('--bar-height', toolbar.offsetHeight + 'px');
   player.style.setProperty('--panel-height', settings.offsetHeight + 'px');

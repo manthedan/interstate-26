@@ -56,6 +56,10 @@ if (!distArg || (!staticOnly && !devAssetsMode && !assetsArg) || !/^\d+$/.test(p
 const dist = await realpath(distArg);
 const assets = assetsArg ? await realpath(assetsArg) : null;
 
+/**
+ * @param {string} root
+ * @returns {Promise<import('../../types/intake').FileEntry<{name: string, size: number, ver: string, relPath: string}>[]>}
+ */
 async function walkDir(root, prefix = '') {
   const out = [];
   const entries = await readdir(path.join(root, prefix), { withFileTypes: true });
@@ -77,6 +81,7 @@ function encodeAssetUrl(game, relPath) {
 }
 
 const devRoots = new Map();
+/** @type {{games: Array<{game: string, exeUrl: string, dllUrl: string} & Record<string, unknown>>}} */
 const devManifest = { games: [] };
 if (devAssetsMode) {
   for (const [gameKey, rawDir] of devGameDirs) {
@@ -246,6 +251,7 @@ const server = http.createServer(async (req, res) => {
       if (!root) throw new Error('unknown dev game');
       rel = rest.slice(slash + 1);
     } else if (isAsset) {
+      if (!assets) throw Error('missing asset root');
       root = assets;
       rel = route.slice(8);
     } else {

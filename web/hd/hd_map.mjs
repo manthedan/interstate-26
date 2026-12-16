@@ -21,9 +21,11 @@ const landmarks = {
   bdzfrez: 'Diner',
 };
 
-export function readAtlasFeatures(bytes) {
+/** @param {Uint8Array | null} source */
+export function readAtlasFeatures(source) {
   const features = [];
-  if (!bytes?.length) return features;
+  if (!source?.length) return features;
+  const bytes = source;
   const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   const u = (i) => d.getUint32(i, true),
     f = (i) => d.getFloat32(i, true);
@@ -75,6 +77,7 @@ export function readAtlasFeatures(bytes) {
   return features.filter((a) => Number.isFinite(a.x + a.z));
 }
 
+/** @param {ArrayLike<number>} pos @param {import('../../types/hd').RoadWorld} world */
 export function atlasProjection(world, pos, zoom = 1) {
   const t = world.terrain;
   let x0 = Infinity,
@@ -172,7 +175,7 @@ function relief(c, t, p) {
   }
   const tile = document.createElement('canvas');
   tile.width = tile.height = side;
-  tile.getContext('2d').putImageData(image, 0, 0);
+  tile.getContext('2d')?.putImageData(image, 0, 0);
   c.drawImage(tile, left, top);
 }
 
@@ -285,6 +288,7 @@ function bake(c, world, p, features, comic, zoom) {
   text(c, 'M   CLOSE MAP', x + 115, 587, 20, paper, 'Arial', 'center');
 }
 
+/** @param {(path: string) => Uint8Array | null} getBytes */
 export function createRoadAtlas(getBytes) {
   let cache,
     level = 0;
@@ -309,6 +313,7 @@ export function createRoadAtlas(getBytes) {
         canvas.width = Math.ceil(width * s);
         canvas.height = Math.ceil(height * s);
         const ctx = canvas.getContext('2d');
+        if (!ctx) return;
         ctx.scale(s, s);
         const p = atlasProjection(world, pos, 2 ** level);
         bake(ctx, world, p, readAtlasFeatures(getBytes(world.missionPath)), comic, 2 ** level);

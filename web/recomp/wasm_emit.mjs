@@ -9,6 +9,7 @@ export class Writer {
     this.buf = new Uint8Array(size);
     this.length = 0;
   }
+  /** @param {number} n */
   reserve(n) {
     if (this.length + n > this.buf.length) {
       const next = new Uint8Array(Math.max(this.buf.length * 2, this.length + n));
@@ -16,11 +17,13 @@ export class Writer {
       this.buf = next;
     }
   }
+  /** @param {number} v */
   byte(v) {
     if (this.length === this.buf.length) this.reserve(1);
     this.buf[this.length++] = v;
     return this;
   }
+  /** @param {ArrayLike<number>} data */
   bytes(data) {
     this.reserve(data.length);
     this.buf.set(data, this.length);
@@ -30,6 +33,7 @@ export class Writer {
   view() {
     return this.buf.subarray(0, this.length);
   }
+  /** @param {number} x */
   u(x) {
     x >>>= 0;
     while (x >= 128) {
@@ -38,6 +42,7 @@ export class Writer {
     }
     return this.byte(x);
   }
+  /** @param {number} x */
   s(x) {
     x |= 0;
     while (x < -64 || x > 63) {
@@ -46,15 +51,19 @@ export class Writer {
     }
     return this.byte(x & 127);
   }
+  /** @param {ArrayLike<number>} bytes */
   vector(bytes) {
     return this.u(bytes.length).bytes(bytes);
   }
+  /** @param {string} value */
   name(value) {
     return this.vector(encoder.encode(value));
   }
+  /** @param {number} x */
   i(x) {
     return this.byte(0x41).s(x);
   }
+  /** @param {number} x */
   f(x) {
     this.byte(0x44).reserve(8);
     new DataView(this.buf.buffer).setFloat64(this.length, x, true);
@@ -64,12 +73,15 @@ export class Writer {
   get(n = 0) {
     return this.byte(0x20).u(n);
   }
+  /** @param {number} n */
   set(n) {
     return this.byte(0x21).u(n);
   }
+  /** @param {number} n */
   tee(n) {
     return this.byte(0x22).u(n);
   }
+  /** @param {number} n */
   call(n) {
     if (n === undefined) throw Error('missing function');
     return this.byte(0x10).u(n);
@@ -96,6 +108,7 @@ export class Writer {
   ret() {
     return this.byte(15);
   }
+  /** @param {number} depth */
   br(depth) {
     return this.byte(12).u(depth);
   }
@@ -108,20 +121,24 @@ export class WasmModule {
   exports = [];
   table = [];
   mutableInts = 0;
+  /** @param {number[]} params */
   type(params, result = VOID) {
     const key = params.join(',') + '>' + result;
     if (!this.types.has(key)) this.types.set(key, { index: this.types.size, params, result });
     return this.types.get(key).index;
   }
+  /** @param {string} name @param {number} type */
   import(name, type) {
     if (this.functions.length) throw Error('imports must precede functions');
     return this.imports.push({ name, type }) - 1;
   }
+  /** @param {number} type @param {string} [name] */
   declare(type, name) {
     const index = this.imports.length + this.functions.push({ type }) - 1;
     if (name) this.exports.push({ name, index });
     return index;
   }
+  /** @param {number} index */
   body(index, ints = 0, floats = 0, longs = 0) {
     const w = new Writer();
     w.u(Number(ints > 0) + Number(floats > 0) + Number(longs > 0));

@@ -9,8 +9,11 @@ const pi = Math.PI,
   compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
+/** @param {import('../../types/hd').RoadAtlas} atlas @param {HTMLCanvasElement} canvas */
 export function createHdHudOverlay(canvas, atlas) {
-  const c = canvas.getContext('2d');
+  const context = canvas.getContext('2d');
+  if (!context) throw Error('No HUD canvas context');
+  const c = context;
   const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let anchors, shift, rack, lastGear;
   // Paint directly into the existing overlay even when the GPU is busy.
@@ -163,13 +166,13 @@ export function createHdHudOverlay(canvas, atlas) {
   let comic = false;
   function steel(x, y, w, h) {
     const finish = c.createLinearGradient(0, y, 0, y + h);
-    for (const [t, color] of [
+    for (const [t, color] of /** @type {const} */ ([
       [0, '#b9b792'],
       [0.06, '#807f5e'],
       [0.44, '#5c6046'],
       [0.95, '#363d2e'],
       [1, '#161912'],
-    ])
+    ]))
       finish.addColorStop(t, color);
     c.beginPath();
     c.roundRect(x, y, w, h, 9);
@@ -216,7 +219,7 @@ export function createHdHudOverlay(canvas, atlas) {
     t.weapons?.forEach((item, i) => add(item, item.slot ?? i + 1));
     for (const item of specials) {
       const key = 6 + item.slot;
-      rows.push({ item, badge: key === 6 && dropSlot == null ? '6 Q' : String(key), selected: item.active });
+      rows.push({ item, badge: key === 6 && dropSlot == null ? '6 Q' : String(key), selected: item.active, linked: false });
     }
     if (!rows.length) return h;
     const step = 34, height = rows.length * step + 18, top = h - 16 - height;
@@ -364,11 +367,11 @@ export function createHdHudOverlay(canvas, atlas) {
     panel(-113, -22, 226, 44);
     c.clip();
     const g = c.createLinearGradient(-113, 0, 113, 0);
-    for (const [stop, color] of [
+    for (const [stop, color] of /** @type {const} */ ([
       [0, '#070805'],
       [0.5, '#464331'],
       [1, '#070805'],
-    ])
+    ]))
       g.addColorStop(stop, color);
     c.fillStyle = g;
     c.fillRect(-113, -22, 226, 44);
@@ -733,7 +736,7 @@ export function createHdHudOverlay(canvas, atlas) {
           H = h / s;
         comic = (hdStats.renderStyle ?? hdStats.style) === 'comic';
         const cockpit = mode !== 'split' && hudStyle === 'hd' && scene?.camera?.mode === 0;
-        const layout = cockpit && cockpitLayout(W, H, scene);
+        const layout = cockpit ? cockpitLayout(W, H, scene) : null;
         if (layout) {
           // World-space target labels and speed streaks can cross any
           // screen coordinate. Reserve the mirror bezel.

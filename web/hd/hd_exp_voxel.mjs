@@ -101,7 +101,7 @@ function greedy(cells, occupied, dim, stride, origin, pitch) {
           const du = c & 1 ? a : -a,
             dv = c & 2 ? b : -b;
           const sides = +!!cells[p + du] + +!!cells[p + dv];
-          bits |= (sides === 2 ? 3 : sides + !!cells[p + du + dv]) << (2 * c);
+          bits |= (sides === 2 ? 3 : sides + Number(!!cells[p + du + dv])) << (2 * c);
         }
         ao[id] = bits;
       }
@@ -118,8 +118,8 @@ function greedy(cells, occupied, dim, stride, origin, pitch) {
         }
         for (let i = 0; i < height; i++) for (let j = 0; j < width; j++) mask[id + b * i + a * j] = 0;
         for (let i = 0; i < 3; i++)
-          faces.push(origin[i] + pitch * ((Math.floor(id / stride[i]) % dim[i]) - 0.5 + (i === axis && sign > 0)));
-        faces.push(pitch, width, height, axis * 2 + (sign > 0) + 8 * bits, color);
+          faces.push(origin[i] + pitch * ((Math.floor(id / stride[i]) % dim[i]) - 0.5 + Number(i === axis && sign > 0)));
+        faces.push(pitch, width, height, axis * 2 + Number(sign > 0) + 8 * bits, color);
       }
     }
   const data = new Float32Array(faces),
@@ -676,6 +676,8 @@ function effects(vfx, data, stats) {
 
 // opts.targetView and opts.depthView may be supplied by a compositor.
 // The caller owns device, canvas, and any supplied attachments.
+/** @param {import('../../types/hd').ExperimentOptions} options
+ * @returns {import('../../types/hd').VoxelRenderer} */
 export function createVoxelExperimentRenderer({ device, format, canvas, depthFormat = 'depth24plus' }) {
   const module = device.createShaderModule({ code: shader });
   const queue = device.queue,
@@ -695,6 +697,7 @@ export function createVoxelExperimentRenderer({ device, format, canvas, depthFor
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
   const shadow = sunDepth.createView();
+  /** @type {[GPUBuffer, GPUBuffer, GPUBuffer, GPUBuffer, GPUBuffer, GPUTextureView, object, GPUBuffer?]} */
   const resources = [
     buffer(128, GPUBufferUsage.UNIFORM),
     buffer(32 * 65536),
@@ -927,6 +930,7 @@ export function createVoxelExperimentRenderer({ device, format, canvas, depthFor
     if (!view) {
       if (!context) {
         context = canvas.getContext('webgpu');
+        if (!context) throw Error('No WebGPU canvas context');
         context.configure({ device, format, alphaMode: 'opaque' });
       }
       view = context.getCurrentTexture().createView();
@@ -999,7 +1003,8 @@ export function createVoxelExperimentRenderer({ device, format, canvas, depthFor
       sunDepth.destroy();
       cache.clear();
       palettes.clear();
-      world = archive = atlas = combat = map = details = null;
+      world = archive = combat = map = details = null;
+      atlas = new Float32Array(0);
     },
   };
 }

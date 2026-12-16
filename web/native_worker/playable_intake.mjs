@@ -39,11 +39,17 @@ function parent(path) {
   return path.slice(0, path.lastIndexOf('/') + 1)
 }
 
+/** @import { FileInfo, FileEntry, Install, Directory } from '../../types/intake' */
+/**
+ * @template {FileInfo} T
+ * @param {Iterable<FileEntry<T> | (T & {file?: never, relPath?: string})>} fileEntries
+ * @returns {{packages: Install<T>[], warnings: string[]}}
+ */
 export function collectFilesFromList(fileEntries) {
   const packages = [], warnings = []
   const files = new Map()
   for (const entry of fileEntries) {
-    const file = entry.file ?? entry
+    const file = entry.file ?? /** @type {T} */ (entry)
     const relPath = (entry.relPath || file.webkitRelativePath || file.name).replaceAll('\\', '/')
     if (relPath.split('/').some(part => !part || part === '.' || part === '..' || /[:\0]/.test(part))) {
       warnings.push('Skipped invalid path ' + relPath)
@@ -67,6 +73,7 @@ export function collectFilesFromList(fileEntries) {
         warnings.push('Missing ' + game.dllName + ' beside ' + exe.relPath)
         continue
       }
+      /** @type {Install<T>} */
       const pkg = { ...game, rootPrefix: parent(exe.relPath), exeFile: exe.file, dllFile: dll.file,
         preloadFiles: [], lazyFiles: [], remasterFiles: [], musicFiles: new Map(), musicTracks: 0 }
       packages.push(pkg)
@@ -93,7 +100,9 @@ export function collectFilesFromList(fileEntries) {
   return { packages, warnings }
 }
 
+/** @param {Map<number, File>} musicFiles */
 export function createMusicTrackUrlMap(musicFiles) {
+  /** @type {Map<number, string>} */
   const urls = new Map()
   function revokeAll() {
     for (const url of urls.values()) URL.revokeObjectURL(url)
@@ -108,15 +117,17 @@ export function createMusicTrackUrlMap(musicFiles) {
   }
 }
 
+/** @param {Directory} handle @param {AbortSignal} [signal] @returns {Promise<FileEntry<File>[]>} */
 export async function readDirectoryHandle(handle, signal) {
   // Only ask for renewed access from the user's resume click.
-  if (handle.queryPermission) {
-    const options = { mode: 'read' }
+  if (handle.queryPermission && handle.requestPermission) {
+    const options = /** @type {const} */ ({ mode: 'read' })
     let permission = await handle.queryPermission(options)
     if (permission === 'prompt') permission = await handle.requestPermission(options)
     if (permission !== 'granted') throw new Error('Folder access denied. Open the folder again.')
   }
   const files = []
+  /** @param {FileSystemDirectoryHandle} dir @param {string} prefix */
   async function walk(dir, prefix) {
     for await (const entry of dir.values()) {
       signal?.throwIfAborted()
@@ -132,6 +143,7 @@ export async function readDirectoryHandle(handle, signal) {
   return files
 }
 
+/** @param {DataTransfer} dataTransfer @param {AbortSignal} [signal] */
 export async function readDataTransfer(dataTransfer, signal) {
   // Snapshot every item before the first await. The drag store becomes
   // protected as soon as the synchronous drop handler returns.

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "files": [
+    "types/node-minimal.d.ts",
+    "web/native_worker/playable_server.mjs",
+    "tools/net/signal_server.mjs"
+  ]
+}

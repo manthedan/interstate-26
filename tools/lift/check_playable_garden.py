@@ -23,6 +23,13 @@ def inventory():
     delta = expected ^ {p for p in files if p.startswith('web/')}
     if delta:
         raise SystemExit(f'Browser export mismatch: {sorted(delta)}')
+    server = {'web/native_worker/playable_server.mjs', 'tools/net/signal_server.mjs'}
+    browser = {src for src in web if src.endswith('.mjs')}
+    for config, modules in [('tsconfig.json', browser), ('tsconfig.server.json', server)]:
+        roots = json.loads((ROOT / config).read_text())['files']
+        delta = modules ^ {p for p in roots if p.endswith('.mjs')}
+        if delta:
+            raise SystemExit(f'{config} module mismatch: {sorted(delta)}')
     native = {p for p in files if p.startswith('src/native/')}
     delta = (native - set(RELINK_FILES)) | (set(RELINK_FILES) - files)
     for path in (ROOT / 'src/native').glob('playable_*.[ch]'):

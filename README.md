@@ -57,6 +57,19 @@ and route same-origin /signal WebSocket upgrades to it through a TLS
 reverse proxy. A static upload alone supports manual pairing. Peers can
 learn network addresses and the signaling service may relay traffic.
 
+## Check the JavaScript contracts
+
+From the source root, run both checks with Node and npm installed.
+
+```sh
+npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.json && npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.server.json
+```
+
+The first project checks the page, worker, audio worklet and rendering modules.
+The second adds Node declarations for the local HTTP and signaling servers.
+The static build copies JavaScript directly. TypeScript and the contracts in
+`types/` are only used during development and CI.
+
 ## Source and credits
 
 This independent compatibility project includes no game assets, executables,

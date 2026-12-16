@@ -60,6 +60,7 @@ function scanHeads(words, n, lo, visit) {
   }
 }
 
+/** @param {RuntimeModule} mod */
 export function createSceneExtractor(mod) {
   // Keep the scan (also used for bucket heads) separate from nested reads.
   const block = 65536;
@@ -210,7 +211,7 @@ export function createSceneExtractor(mod) {
           if (!mod._playable_guest_read(lo, size, ptr)) continue;
           findMaps(lo, size);
           if (!foundMaterials) scanHeads(words, size >>> 2, lo, (slot,node) =>
-            foundMaterials = materials.discover(slot,node,start,end));
+            foundMaterials = !!materials.discover(slot,node,start,end));
           if (!registryVa) scanHeads(words, size >>> 2, lo, considerHead);
         }
       }
@@ -487,7 +488,7 @@ export function createSceneExtractor(mod) {
       }
       const key = read(mount,8) && stringAt(0,8);
       if (!name) name = key;
-      if (ammo && /^(goilslck|gfirdrop|gcaltrop|glandmin|gceracer|gblox)$/i.test(key))
+      if (ammo && key && /^(goilslck|gfirdrop|gcaltrop|glandmin|gceracer|gblox)$/i.test(key))
         dropSlot ??= slot;
       if (!name) continue;
 
@@ -585,6 +586,7 @@ export function createSceneExtractor(mod) {
 
   let last = null;
   let lastDiscoverFailMs = -Infinity;
+  /** @param {number} nowMs @returns {import('../../types/hd').HdScene} */
   function extract(nowMs, missionPath = '', activeSmack = '', missionGen = 0) {
     // Loading a movie or level may grow WASM memory and detach old views.
     if (words?.buffer !== mod.HEAPU8.buffer) {
@@ -651,7 +653,7 @@ export function createSceneExtractor(mod) {
     const headingDeg = forward ? (Math.atan2(forward[0], forward[2])*180/Math.PI + 360) % 360 : 0;
     let speedMph = 0;
     const radarContacts = [];
-    if (active3d) {
+    if (active3d && camera && nodes && cache && playerPos) {
       const dt = last && nowMs - last.time;
       if (dt > 0 && dt <= 1000 && last.id === camera.subjectEntity) {
         const meters = distance(last.pos, playerPos);
@@ -747,6 +749,7 @@ function eyeOffset(camera, m) {
   return [dot(camera.right), dot(camera.up), dot(camera.forward)];
 }
 
+/** @returns {import('../../types/hd').SceneInterpolator} */
 export function createSceneInterpolator() {
   let current = null, previous = null, wall = 0, dt = 0;
   let matches, view;
@@ -947,6 +950,12 @@ function rasterFunctions(pe, decode) {
 
 // Split at existing function boundaries so the compiler routes cross-module
 // calls through normal dispatch. Both modules are local to the BYO cache.
+/**
+ * @param {Uint8Array} bytes
+ * @param {import('../../types/recomp').Discovery} pe
+ * @param {typeof import('../recomp/recomp_x86_wasm.mjs').compilePe32ToWasm} compile
+ * @param {typeof import('../recomp/x86_decode.mjs').decodeX86} decode
+ */
 export function compileHdGuest(bytes, pe, compile, decode) {
   let functions;
   try { functions = rasterFunctions(pe, decode); } catch { functions = null; }
@@ -959,6 +968,7 @@ export function compileHdGuest(bytes, pe, compile, decode) {
   return main;
 }
 
+/** @param {RuntimeModule} mod @param {WebAssembly.ModuleImports} env @param {Uint8Array} bytes */
 export async function linkHdRaster(mod, env, bytes) {
   const { instance } = await WebAssembly.instantiate(bytes, { env });
   const slot = mod.wasmTable.grow(2);

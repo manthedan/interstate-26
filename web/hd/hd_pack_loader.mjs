@@ -6,7 +6,7 @@ const components = {
   5125: [4, 'getUint32'], 5126: [4, 'getFloat32'],
 }
 const unsigned = [5121, 5123, 5125]
-const basename = path => String(path ?? '').split(/[\\/]/).pop().toLowerCase()
+const basename = path => (String(path ?? '').split(/[\\/]/).pop() ?? '').toLowerCase()
 const stem = path => basename(path).replace(/\.[^.]*$/, '')
 const natural = n => Number.isSafeInteger(n) && n >= 0
 
@@ -175,7 +175,7 @@ function materialInfo(doc, index, view) {
     mat.alphaMode === 'BLEND' ? 'glass' : mat.alphaMode === 'MASK' ? 'foliage' :
     metallic >= 0.7 && roughness <= 0.35 ? 'chrome' :
     roughness > 0.7 ? (metallic < 0.2 && Math.max(...color.slice(0,3)) < 0.25 ? 'rubber' : 'matte') : 'paint'
-  const info = { metallic, roughness, emissive, materialClass, texName: null }
+  const info = { metallic, roughness, emissive, materialClass, texName: /** @type {string | null} */ (null) }
   const ref = pbr.baseColorTexture
   if (ref) {
     const tex = at(doc.textures, ref.index, 'texture')
@@ -191,6 +191,7 @@ function materialInfo(doc, index, view) {
 
 /** Flatten the selected scene to the ParsedGeo layout. Radius is measured
  * from the asset pivot, including any translation baked into its nodes. */
+/** @param {Uint8Array | ArrayBuffer} bytes */
 export function parseGlb(bytes, options = {}) {
   const { doc, bin } = readContainer(bytes)
   const { accessor, view } = makeReaders(doc, bin)
@@ -276,6 +277,7 @@ const align4 = n => Math.ceil(n / 4) * 4
  * Attributes are flat floats, except normalized Uint8/Uint16 colors or UVs
  * and normalized Int8/Int16 normals. Materials use glTF keys and can include
  * embeddedTexture: { mimeType, bytes }. Indices may be Uint8/16/32Array. */
+/** @param {import('../../types/hd').SampleGlb} spec */
 export function buildSampleGlb(spec) {
   const meshes = spec.meshes ?? [spec]
   const nodes = spec.nodes ?? meshes.map((_, mesh) => ({ mesh }))
@@ -283,7 +285,10 @@ export function buildSampleGlb(spec) {
   const roots = nodes.map((_, i) => i).filter(i => !children.has(i))
   const doc = {
     asset: { version: '2.0' }, nodes, scene: spec.scene ?? 0, scenes: spec.scenes ?? [{ nodes: roots }],
-    meshes: [], accessors: [], bufferViews: [], buffers: [{ byteLength: 0 }],
+    meshes: /** @type {object[]} */ ([]),
+    accessors: /** @type {object[]} */ ([]),
+    bufferViews: /** @type {object[]} */ ([]),
+    buffers: [{ byteLength: 0 }],
   }
   const chunks = []
   let length = 0
@@ -299,6 +304,7 @@ export function buildSampleGlb(spec) {
     if (embeddedTexture) {
       const { mimeType, bytes } = embeddedTexture
       const source = (doc.images ??= []).push({ mimeType, bufferView: append(bytes) }) - 1
+      /** @type {{source?: number, extensions?: object}} */
       const texture = { source }
       if (mimeType === 'image/webp') {
         doc.extensionsUsed = doc.extensionsRequired = ['EXT_texture_webp']
@@ -428,6 +434,7 @@ async function browserImage(file) {
     canvas.width = width
     canvas.height = height
     const ctx = canvas.getContext('2d')
+    if (!ctx) throw Error('No image decoding context')
     ctx.drawImage(bitmap, 0, 0)
     const { data } = ctx.getImageData(0, 0, width, height)
     return { width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
@@ -509,6 +516,7 @@ function assembleBody(middle, panels, offsets) {
 
 /** Incremental loads. Last successful entry wins. A bad file leaves the previous
  * override intact. Await loadEntries before rendering, then all reads are sync. */
+/** @param {{decodeImage?: typeof browserImage, resolveVariant?(tag: string, name: string): string}} options */
 export function createRemasterPack({ decodeImage = browserImage, resolveVariant } = {}) {
   const models = new Map(), textures = new Map(), movies = new Map()
   let generation = 0, parsedModels = 0, rawCatalog = false
@@ -611,7 +619,7 @@ export function createRemasterPack({ decodeImage = browserImage, resolveVariant 
           movies.set(key, url)
         }
       } catch (error) {
-        errors.push({ relPath: path, message: error.message })
+        errors.push({ relPath: path, message: error instanceof Error ? error.message : String(error) })
       }
     }
     return errors

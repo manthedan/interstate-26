@@ -1,5 +1,6 @@
 // Positions and velocities stay in world metres until upload. Each class-62
 // wheel owns its history, including when its chassis has no renderable mesh.
+/** @returns {import('../../types/hd').EntityContact[]} */
 function entityContacts(scene, roots) {
   const contacts = [];
   for (const e of scene.entities ?? []) {
@@ -41,6 +42,11 @@ function upload(vertices, offset, segment, ox, oz, fade) {
 
 // surfaceQuery(x,z) returns a material name or {surface}. onRoad is the
 // optional proximity fallback and must exclude scenery clearance padding.
+/**
+ * @param {{maxSegments?: number, lifetime?: number, slipThreshold?: number, lift?: number,
+ * terrain?: object, surfaceQuery?: (x:number,z:number) => string | {surface:string},
+ * onRoad?: (x:number,z:number) => boolean}} options
+ */
 export function createTireContactTracker({
   maxSegments = 768, lifetime = 14, slipThreshold = 0.22, lift = 0.11,
   terrain, surfaceQuery, onRoad,

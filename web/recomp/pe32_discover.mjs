@@ -1,3 +1,4 @@
+/** @import { Pe32, Discovery } from '../../types/recomp' */
 // PE32 file-backed views. Outside the header reader all addresses are VAs.
 const ascending = (a, b) => a - b;
 const sortedSet = values => new Set([...values].sort(ascending));
@@ -13,6 +14,7 @@ function read32(b, i) {
   return (b[i] | b[i+1] << 8 | b[i+2] << 16 | b[i+3] << 24) >>> 0;
 }
 
+/** @param {Uint8Array} bytes @returns {Pe32} */
 export function parsePe32(bytes) {
   const file = view(bytes);
   const u16 = i => file.getUint16(i, true);
@@ -263,6 +265,7 @@ function mergeBlocks(blocks) {
   return ranges;
 }
 
+/** @param {Uint8Array} bytes @returns {Discovery} */
 export function discoverPe32(bytes) {
   const begin = performance.now();
   const { relocations, ...pe } = parsePe32(bytes);

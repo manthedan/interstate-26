@@ -1,3 +1,4 @@
+/** @import { Discovery, Program, WasmWriter } from '../../types/recomp' */
 import { decodeX86 } from './x86_decode.mjs';
 import { WasmModule, I32, F64, VOID } from './wasm_emit.mjs';
 
@@ -598,6 +599,7 @@ function roundingStatus(w, input, result) {
   w.end().byte(OR).store(SW);
 }
 class Body {
+  /** @param {WasmWriter} w */
   constructor(w, h, entries, iats, blocks) {
     this.w = w;
     this.h = h;
@@ -605,7 +607,9 @@ class Body {
     this.iats = iats;
     this.blocks = blocks;
     this.dirty = 0;
-    this.resetStack();
+    this.inline = this.cache = false;
+    this.current = this.localLoop = 0;
+    this.top = this.known = this.single = this.changed = this.empty = this.occupied = 0;
   }
   // Cache physical x87 values relative to the stack top at the start
   // of a straight-line region. Even empty slots must retain their last
@@ -643,6 +647,7 @@ class Body {
     if (this.top) w.get().get().load(TOP).i(this.top).byte(ADD).i(7).byte(AND).store(TOP);
     this.resetStack();
   }
+  /** @param {boolean | number} single */
   setStack(i, single = false) {
     const slot = (this.top + i) & 7,
       bit = 1 << slot;
@@ -1317,6 +1322,7 @@ class Body {
       this.single &= ~bit;
       this.top = (this.top + 1) & 7;
     };
+    /** @param {boolean | number} single */
     const push = (single = false) => {
       this.top = (this.top - 1) & 7;
       const bit = 1 << this.top;
@@ -1549,10 +1555,11 @@ function decodeBody(fn, sections) {
         a = ins.operands[0];
       if (a?.kind === 'rel' && m !== 'call') labels.add(a.target);
       if ((m === 'jmp' || m === 'ret') && next < hi) labels.add(next);
+      const previous = instructions.at(-1);
       if (
         m === 'fnsave' &&
-        instructions.at(-1)?.mnemonic === 'wait' &&
-        instructions.at(-1).va + instructions.at(-1).size === pc
+        previous?.mnemonic === 'wait' &&
+        previous.va + previous.size === pc
       )
         ins.wait = true;
       instructions.push(ins);
@@ -1628,7 +1635,8 @@ function emitBody(mod, h, entries, iats, body) {
   let label;
   for (const ins of instructions) {
     if (blocks.has(ins.va)) label = ins.va;
-    const target = ins.operands[0]?.target;
+    const operand = ins.operands[0];
+    const target = operand?.kind === 'rel' ? operand.target : undefined;
     if (target < ins.va && ins.mnemonic !== 'call' && blocks.has(target)) {
       loops.set(target, ins.va);
       if (target === label && count > 1) localLoops.add(target);
@@ -1879,6 +1887,12 @@ function crtHelpers(mod, h, bytes, discovery, sections) {
   return map;
 }
 
+/**
+ * @param {Uint8Array} peBytes
+ * @param {Discovery} discovery
+ * @param {{onSkip?(pc: number, message: string): void}} options
+ * @returns {Program}
+ */
 export function compilePe32ToWasm(peBytes, discovery, options = {}) {
   const start = performance.now();
   const mod = new WasmModule(),
@@ -1921,14 +1935,17 @@ export function compilePe32ToWasm(peBytes, discovery, options = {}) {
   // referenced thunks so direct calls need no interpreter dispatch.
   for (const { instructions } of bodies) {
     for (const ins of instructions) {
-      const target = ins.operands[0]?.target;
+      const operand = ins.operands[0];
+      const target = operand?.kind === 'rel' ? operand.target : undefined;
       if (target === undefined || entries.has(target) || ins.mnemonic !== 'call') continue;
       const section = sections.find((s) => target >= s.va && target + 6 <= s.va + s.data.length);
       if (!section) continue;
       const pos = target - section.va,
         data = section.data;
       if (data[pos] !== 0xff || data[pos + 1] !== 0x25) continue;
-      const iat = decodeX86(data, pos, target).operands[0].disp;
+      const thunkOperand = decodeX86(data, pos, target).operands[0];
+      if (thunkOperand.kind !== 'mem') continue;
+      const iat = thunkOperand.disp;
       if (!discovery.iats.has(iat)) continue;
       const index = mod.declare(entryType);
       entries.set(target, index);
@@ -1949,7 +1966,5 @@ export function compilePe32ToWasm(peBytes, discovery, options = {}) {
   dispatch(mod, entries, entryType, h);
   for (const body of bodies) emitBody(mod, h, entries, discovery.iats, body);
   const wasmBytes = mod.finish();
-  stats.entries = entries.size;
-  stats.ms = performance.now() - start;
-  return { wasmBytes, stats };
+  return { wasmBytes, stats: { ...stats, entries: entries.size, ms: performance.now() - start } };
 }

@@ -1,5 +1,7 @@
+/** @import { Session, SessionEvent, InputMode, EscapeStage, EscapeEvent } from '../../types/worker' */
 // The worker owns boot/run/exit. Only the page can pause the clock or
 // acknowledge a yield. A yield already in flight can arrive during pause.
+/** @param {Session} state @param {SessionEvent} event @returns {Session} */
 export function nextSession(state, event) {
   if (event === 'end') return 'shutdown';
   switch (state) {
@@ -25,12 +27,20 @@ export function nextSession(state, event) {
   }
 }
 
+/** @param {Session} session */
 export function isPaused(session) {
   return session === 'paused' || session === 'paused-waiting' || session === 'boot-paused';
 }
 
 // Sample modal ownership at dispatch time. The guest's shell editors
 // require the same unmapped, ordered key stream as the other 2D menus.
+/**
+ * @param {Session} session
+ * @param {boolean} controls
+ * @param {boolean} net
+ * @param {boolean | undefined} driving
+ * @returns {InputMode}
+ */
 export function inputMode(session, controls, net, driving, settings = false) {
   if (controls) return 'modal-controls';
   if (net) return 'modal-net';
@@ -41,6 +51,7 @@ export function inputMode(session, controls, net, driving, settings = false) {
 
 // Flush down and up on separate polls. Fast simulation must first restore
 // a software back buffer underneath the first GDI menu.
+/** @param {EscapeStage} stage @param {EscapeEvent} event */
 export function nextEscape(stage, event) {
   if (event === 'cancel') return 'idle';
   switch (stage) {

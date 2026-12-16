@@ -46,6 +46,7 @@ tools/lift/build_static_site.py
 tools/lift/check_browser.mjs
 tools/lift/check_playable_garden.py
 tools/lift/runtime_sources.py
+tools/lift/test_hd_pack_loader.mjs
 tools/lift/test_playable_anet.c
 tools/lift/test_playable_audio.mjs
 tools/lift/test_playable_controls.mjs
@@ -62,6 +63,15 @@ tools/net/test_net_smooth.mjs
 tools/net/test_playable_rollback.c
 tools/test_native.sh
 tools/test_site.sh
+tsconfig.json
+tsconfig.server.json
+types/env.d.ts
+types/hd.d.ts
+types/intake.d.ts
+types/net.d.ts
+types/node-minimal.d.ts
+types/recomp.d.ts
+types/worker.d.ts
 web/hd/hd_biome.mjs
 web/hd/hd_cockpit_view.mjs
 web/hd/hd_exp_raytrace.mjs

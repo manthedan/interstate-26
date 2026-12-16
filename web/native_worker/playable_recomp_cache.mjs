@@ -1,4 +1,6 @@
+/** @import { RecompCache } from '../../types/recomp' */
 // Guest modules stay local. A compiler revision or a changed PE is a cache miss.
+/** @param {Uint8Array} bytes */
 export async function sha256Hex(bytes) {
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -13,6 +15,7 @@ function openCache(indexedDB, dbName) {
   })
 }
 
+/** @param {{dbName?: string, indexedDB?: IDBFactory | null}} options @returns {RecompCache} */
 export function createRecompCache({ dbName = 'i76-recomp-cache', indexedDB } = {}) {
   // Sandboxed origins can throw on the getter itself or reject open().
   const memory = new Map()

@@ -12,6 +12,7 @@ export function createAudioRing(capacityFrames = 16384) {
   return sab;
 }
 
+/** @param {SharedArrayBuffer} sab */
 export function createAudioProducer(sab) {
   const control = new Int32Array(sab, 0, HEADER_WORDS);
   const data = new Float32Array(sab, HEADER);
@@ -22,6 +23,7 @@ export function createAudioProducer(sab) {
     drain() { Atomics.compareExchange(control, MODE, ACTIVE, DRAIN); },
     discardPending() { return Atomics.load(control, MODE) === DISCARD; },
     discard() { Atomics.store(control, MODE, DISCARD); },
+    /** @param {Float32Array} samples */
     pushStereoF32(samples) {
       if (samples.length % 2) throw new RangeError('Incomplete stereo frame');
       const write = Atomics.load(control, WRITE);
@@ -63,6 +65,10 @@ const target = 8192; // 186 ms at 44.1 kHz
 
 // Service can bridge a short hitch but only a guest tick can advance
 // the mix during suspension. A pending discard belongs to the consumer.
+/**
+ * @param {{service:boolean, paused:boolean, sinceTick:number, sinceRead:number|null,
+ * buffered:number, pending:boolean, advanced:boolean}} state
+ */
 export function audioStep({ service, paused, sinceTick, sinceRead, buffered, pending, advanced }) {
   if (paused) return 'paused';
   if (service) {
@@ -76,6 +82,7 @@ export function audioStep({ service, paused, sinceTick, sinceRead, buffered, pen
 
 // A yield advances the game. Service calls during loading and mailbox waits
 // can bridge a short hitch, but cannot update or stop DirectSound loops.
+/** @param {import('../../types/worker').AudioProducer} producer @param {RuntimeModule} mod */
 export function createAudioPump(mod, producer, clock = () => performance.now()) {
   const chunk = 1024;
   const ptr = mod._malloc(chunk * 2 * 4);
@@ -127,22 +134,47 @@ export function createAudioPump(mod, producer, clock = () => performance.now()) 
   };
 }
 
+/** @import { AudioOutput } from '../../types/worker' */
+/**
+ * @overload
+ * @param {AudioOutput} output
+ * @param {'unlock'} event
+ * @param {Promise<void>} resource
+ * @returns {AudioOutput}
+ */
+/**
+ * @overload
+ * @param {AudioOutput} output
+ * @param {'connected'} event
+ * @param {AudioWorkletNode} resource
+ * @returns {AudioOutput}
+ */
+/** @overload @param {AudioOutput} output @param {'close'|'fail'} event @returns {AudioOutput} */
+/**
+ * @param {AudioOutput} output
+ * @param {'unlock'|'connected'|'fail'|'close'} event
+ * @param [resource]
+ * @returns {AudioOutput}
+ */
 export function nextOutput(output, event, resource) {
   if (event === 'close') return { tag: 'closed' };
-  switch (output.tag) {
+  const tag = output.tag;
+  switch (tag) {
     case 'locked': return event === 'unlock' ? { tag: 'connecting', loading: resource } : output;
     case 'connecting':
       if (event === 'connected') return { tag: 'connected', node: resource };
       return event === 'fail' ? { tag: 'locked' } : output;
     case 'connected':
     case 'closed': return output;
-    default: throw new Error('Unknown audio output ' + output.tag);
+    default: throw new Error('Unknown audio output ' + tag);
   }
 }
 
+/** @param {SharedArrayBuffer} sab @param {URL | string} workletUrl */
 export function createAudioOutput(sab, workletUrl = new URL('./playable_audio_worklet.mjs', import.meta.url)) {
   const control = new Int32Array(sab, 0, HEADER_WORDS);
   let context;
+  /** @type {AudioOutput} */
   let output = { tag: 'locked' };
 
   async function connect(ctx) {

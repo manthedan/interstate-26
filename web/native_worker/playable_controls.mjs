@@ -1,3 +1,4 @@
+/** @import { ControlsOptions, ControlsState, Shift, Pedals } from '../../types/worker' */
 // Remapping activates during 3D driving so 2D menus and text entry keep normal typing.
 
 const STORAGE_KEY = 'i76-controls-v1';
@@ -36,6 +37,7 @@ export const CONTROL_ACTIONS = [
 const ACTION_BY_ID = new Map(CONTROL_ACTIONS.map((a) => [a.id, a]));
 const CAMERA_CYCLE = ['F1', 'F2', 'F3'];
 
+/** @param {string} code */
 export function formatKeyCode(code) {
   if (!code) return 'Unbound';
   if (code.startsWith('Key')) return code.slice(3);
@@ -72,6 +74,7 @@ export function formatKeyCode(code) {
   return pretty[code] || code;
 }
 
+/** @param {string} preset */
 export function buildPresetBindings(preset) {
   const out = {};
   for (const act of CONTROL_ACTIONS) {
@@ -127,6 +130,9 @@ function saveConfig(config) {
   } catch { return false; }
 }
 
+/** @overload @param {string} modal @param {'capture'} event @param {string} action @returns {string} */
+/** @overload @param {string} modal @param {'open'|'close'|'finish'} event @returns {string} */
+/** @param {string} modal @param {'open'|'close'|'capture'|'finish'} event @param {string} [action] */
 export function nextBinding(modal, event, action) {
   switch (event) {
     case 'close': return 'closed';
@@ -139,6 +145,7 @@ export function nextBinding(modal, event, action) {
   }
 }
 
+/** @param {ControlsOptions} options */
 export function createControlsController({
   toolbarEl,
   containerEl = globalThis.document?.body,
@@ -234,6 +241,7 @@ export function createControlsController({
     commitConfig();
   }
 
+  /** @param {string} physicalCode @param {{active3d?: boolean, dropSlot?: number}} options */
   function resolveKey(physicalCode, { active3d = false, dropSlot } = {}) {
     const act = codeToAction.get(physicalCode);
     if (!act || (!active3d && act.id === 'menu')) {
@@ -259,7 +267,7 @@ export function createControlsController({
     // Guest number keys fire rack positions. Keep direct digit bindings
     // literal, including 6, even when the special is in another slot.
     const targetCode = act.id === 'dropSpecial' && physicalCode !== 'Digit6' &&
-      Number.isInteger(dropSlot) && dropSlot >= 0 && dropSlot < 5
+      dropSlot != null && Number.isInteger(dropSlot) && dropSlot >= 0 && dropSlot < 5
       ? 'Digit' + (dropSlot + 1) : act.target;
     return {
       actionId: act.id,
@@ -270,6 +278,7 @@ export function createControlsController({
     };
   }
 
+  /** @returns {ControlsState} */
   function getState() {
     return {
       preset: config.preset,
@@ -337,9 +346,9 @@ export function createControlsController({
     if (btnOpen) {
       btnOpen.textContent = config.preset === 'wasd' ? 'Controls: WASD' : 'Controls: Classic';
     }
-    overlay.querySelector('#i76-auto-reverse').checked = config.autoReverse;
+    /** @type {HTMLInputElement} */ (overlay.querySelector('#i76-auto-reverse')).checked = config.autoReverse;
     const activeBind = globalThis.document?.activeElement?.closest?.('.i76-ctrl-bind');
-    const restoreAction = activeBind && listEl.contains(activeBind) ? activeBind.dataset.action : null;
+    const restoreAction = activeBind instanceof HTMLElement && listEl.contains(activeBind) ? activeBind.dataset.action : null;
     listEl.replaceChildren();
     for (const act of CONTROL_ACTIONS) {
       const row = document.createElement('div');
@@ -372,8 +381,8 @@ export function createControlsController({
     overlay.hidden = false;
     renderModal();
     onOpen?.();
-    overlay.querySelector('#i76-ctrl-modal').scrollTop = 0;
-    overlay.querySelector('#i76-ctrl-close').focus({ preventScroll: true });
+    /** @type {HTMLElement} */ (overlay.querySelector('#i76-ctrl-modal')).scrollTop = 0;
+    /** @type {HTMLElement} */ (overlay.querySelector('#i76-ctrl-close')).focus({ preventScroll: true });
   }
 
   function closeModal() {
@@ -449,14 +458,14 @@ export function createControlsController({
       if (e.target === overlay) closeModal();
     });
     containerEl.appendChild(overlay);
-    listEl = overlay.querySelector('#i76-ctrl-grid');
-    btnWasd = overlay.querySelector('#i76-preset-wasd');
-    btnClassic = overlay.querySelector('#i76-preset-classic');
-    overlay.querySelector('#i76-ctrl-close').onclick = () => closeModal();
-    overlay.querySelector('#i76-auto-reverse').onchange = e => setAutoReverse(e.target.checked);
+    listEl = /** @type {HTMLElement} */ (overlay.querySelector('#i76-ctrl-grid'));
+    btnWasd = /** @type {HTMLButtonElement} */ (overlay.querySelector('#i76-preset-wasd'));
+    btnClassic = /** @type {HTMLButtonElement} */ (overlay.querySelector('#i76-preset-classic'));
+    /** @type {HTMLElement} */ (overlay.querySelector('#i76-ctrl-close')).onclick = () => closeModal();
+    /** @type {HTMLInputElement} */ (overlay.querySelector('#i76-auto-reverse')).onchange = e => setAutoReverse(/** @type {HTMLInputElement} */ (e.target).checked);
     btnWasd.onclick = () => setPreset('wasd');
     btnClassic.onclick = () => setPreset('classic');
-    overlay.querySelector('#i76-ctrl-reset').onclick = () => setPreset(config.preset);
+    /** @type {HTMLElement} */ (overlay.querySelector('#i76-ctrl-reset')).onclick = () => setPreset(config.preset);
     renderModal();
   }
 
@@ -478,6 +487,14 @@ export function createControlsController({
 
 // Shift acknowledgement and virtual pedal are independent: the driver
 // can brake, release both pedals or change direction while Tab is in flight.
+/**
+ * @param {Shift} shift
+ * @param {Pedals} request
+ * @param {string | undefined} gear
+ * @param {number} speed
+ * @param {number} elapsed
+ * @param {{stopped: boolean, brakeMs: number, manualWait: boolean}} history
+ */
 export function gearStep(shift, request, gear, speed, elapsed, history) {
   const engaged = gear && gear !== 'N' && gear !== 'P';
   if (shift === 'to-r' || shift === 'to-d') {
@@ -500,6 +517,7 @@ export function gearStep(shift, request, gear, speed, elapsed, history) {
   }
   const stopped = history?.stopped ?? speed <= 2.5;
   if (!stopped || (reverse && speed > 0.35 && history?.brakeMs < 100)) return hold('Numpad2');
+  /** @type {Shift} */
   const target = reverse ? 'to-r' : 'to-d';
   if (shift === 'manual' || history?.manualWait || (elapsed < 350 && (!history || pending || reverse)))
     return hold(shift === target && elapsed >= 180 ? 'Numpad8' : null);
@@ -508,12 +526,14 @@ export function gearStep(shift, request, gear, speed, elapsed, history) {
 
 // Keep aliases and gamepad pulses independent. Only the selected virtual pedal
 // reaches the guest, even when several sources request the same direction.
+/** @param {(code: string, down: boolean) => void} sendKey */
 export function createAutoReverse(sendKey) {
   const forward = new Set();
   const backward = new Set();
   let pedal = null;
   let lastShift = -Infinity;
   let lastManual = -Infinity;
+  /** @type {Shift} */
   let shift = 'idle';
   let brakeSince = 0, stopped = false;
   let tap = null, tapUntil = 0;

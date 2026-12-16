@@ -15,6 +15,7 @@ const fract = (x) => x - Math.floor(x);
 
 // Returns the same packed cloud as the GEO converter. Supply via
 // archive.loadSplat(asset) to override any mesh. Rotation bytes are w,x,y,z.
+/** @param {ArrayBuffer} buffer */
 export function parseStandardSplatBuffer(buffer) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength % 32)
     throw new TypeError('Expected 32-byte splat records');
@@ -454,8 +455,12 @@ function particles(vfx, data) {
   return count;
 }
 
+/** @param {import('../../types/hd').ExperimentOptions} options
+ * @returns {import('../../types/hd').SplatRenderer} */
 export function createSplatExperimentRenderer({ device, format, canvas }) {
-  const ctx = canvas.getContext('webgpu');
+  const context = canvas.getContext('webgpu');
+  if (!context) throw Error('No WebGPU canvas context');
+  const ctx = context;
   ctx.configure({ device, format, alphaMode: 'opaque' });
   const module = device.createShaderModule({ code: shader });
   const blend = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
@@ -693,7 +698,7 @@ export function createSplatExperimentRenderer({ device, format, canvas }) {
     }
     const meshCount = n - fxCount;
     if (world?.terrain) {
-      let innerX, innerZ;
+      let innerX = 0, innerZ = 0;
       for (let level = 0; level < levels; level++) {
         const step = 0.14 * (1 << level),
           span = step * tileSize;

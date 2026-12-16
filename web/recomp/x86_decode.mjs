@@ -1,3 +1,4 @@
+/** @import { Instruction } from '../../types/recomp' */
 // IA-32, flat 32-bit addressing. Operand widths are bytes. A null base/index
 // means absent (register zero is EAX). Relative operands hold absolute VAs.
 const alu = 'add or adc sbb and sub xor cmp'.split(' ');
@@ -92,6 +93,7 @@ const simple = {
   0xfc: 'cld',
   0xfd: 'std',
 };
+/** @param {Uint8Array} bytes @returns {Instruction} */
 export function decodeX86(bytes, offset = 0, va = offset) {
   let p = offset,
     opSize = 4,
@@ -100,6 +102,7 @@ export function decodeX86(bytes, offset = 0, va = offset) {
     lock = false,
     opcode,
     modrm = null;
+  /** @returns {never} */
   function fail() {
     throw new RangeError(
       'invalid or unsupported x86 opcode 0x' + opcode?.toString(16) + ' at 0x' + va.toString(16),
@@ -140,6 +143,7 @@ export function decodeX86(bytes, offset = 0, va = offset) {
   function rm(n) {
     const m = (modrm = byte()),
       mode = m >> 6;
+    /** @type {number | null} */
     let base = m & 7,
       index = null,
       scale = 1,
@@ -179,7 +183,7 @@ export function decodeX86(bytes, offset = 0, va = offset) {
     r = o & 7;
   if (simple[o]) return finish(simple[o]);
   if (o < 0x40 && r <= 5)
-    return r < 4 ? pair(alu[o >> 3], n, o & 2) : finish(alu[o >> 3], reg(0, n), immediate(n));
+    return r < 4 ? pair(alu[o >> 3], n, !!(o & 2)) : finish(alu[o >> 3], reg(0, n), immediate(n));
   if (o === 0x6 || o === 0x1e) return finish('push', imm(0x23, w));
   if (o === 0x7) return finish('pop', { kind: 'es', width: w });
   if (o === 0xf) {

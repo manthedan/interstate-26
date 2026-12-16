@@ -25,6 +25,7 @@ const corners = [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1];
 const random = Math.random;
 const spread = (s) => (random() * 2 - 1) * s;
 
+/** @returns {import('../../types/hd').VfxSystem} */
 export function createVfx() {
   const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const capacity = 1536;
@@ -345,6 +346,12 @@ export function createVfx() {
       source.next = time+0.045;
     }
   }
+  /**
+   * @param scene
+   * @param {number} dt
+   * @param terrain
+   * @param {{tireEvents?: import('../../types/hd').TireEvent[]}} options
+   */
   function step(scene, dt, terrain, { tireEvents } = {}) {
     if (mission !== scene.missionPath || generation !== scene.missionGen) {
       clear();
@@ -490,7 +497,7 @@ export function createVfx() {
       s.seen = false;
     }
     if (hasTireEvents) {
-      for (const event of tireEvents) tirePuff(event);
+      for (const event of tireEvents ?? []) tirePuff(event);
     } else if (player && t.speedMph > 6) {
       credit += dt * (t.speedMph > 50 ? 42 : 26);
       while (credit >= 1) {

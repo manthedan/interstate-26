@@ -10,6 +10,7 @@ class PlayableAudio extends AudioWorkletProcessor {
     this.gain = Atomics.load(this.control, GAIN) / 10000;
   }
 
+  /** @param {Float32Array[][]} inputs @param {Float32Array[][]} outputs */
   process(inputs, outputs) {
     const left = outputs[0][0], right = outputs[0][1];
     const control = this.control, data = this.data;

@@ -70,6 +70,10 @@ function frame(view, start, parent) {
   });
 }
 
+/**
+ * @param {{missionPath: string, objects?: Array<{asset: string, xform?: ArrayLike<number>, classId?: number, pos?: number[], position?: number[], x?: number}>}} world
+ * @param {import('../../types/hd').I76Archive} archive
+ */
 export function biomeObjects(world, archive) {
   const objects = (world?.objects ?? []).filter(o => o.xform || o.pos || o.position || o.x != null);
   if (objects.length) return objects;
@@ -562,6 +566,7 @@ function life(terrain, roads, blocked, excluded) {
   };
 }
 
+/** @param {import('../../types/hd').Terrain} terrain @param {import('../../types/hd').Road[]} roads */
 export function createBiome(terrain, roads, options = {}) {
   const world = options.world ?? options;
   const objects = biomeObjects(world, options.archive);
@@ -583,6 +588,7 @@ export function createBiome(terrain, roads, options = {}) {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         return seed / 4294967296;
       }
+      /** @type {number[][]} */
       const groups = [[], []],
         accents = [];
       for (let i = 0; i < (size * size) / 118; i++) {
@@ -652,6 +658,7 @@ export function createBiome(terrain, roads, options = {}) {
           }
         }
       }
+      /** @type {{vertices: Float32Array, instances?: Float32Array, xform: number[]}[]} */
       const batches = groups.map((data, i) => ({
         vertices: shapes[i],
         instances: new Float32Array(data),
@@ -665,11 +672,12 @@ export function createBiome(terrain, roads, options = {}) {
 
 // Keep the renderer's persistent mesh and float-count step API. New callers
 // can use update(scene, dtSec, {terrain, onRoad, surfaceQuery, ox, oz}) directly.
+/** @param {Parameters<typeof createTireContactTracker>[0]} [options] */
 export function skidmarks(options) {
   const tracker = createTireContactTracker(options);
   return {
     ...tracker,
-    dustEvents: [],
+    dustEvents: /** @type {ReturnType<typeof tracker.update>['dustEvents']} */ ([]),
     clear() {
       tracker.reset();
       this.dustEvents = [];

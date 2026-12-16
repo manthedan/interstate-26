@@ -1,3 +1,4 @@
+/** @import { NetBridge, NetState, BridgeOptions, SignalRequest, SignalResponse } from '../../types/net' */
 const defaultIce = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -54,7 +55,7 @@ async function gather(pc) {
     const finish = () => {
       clearTimeout(timer);
       pc.removeEventListener('icegatheringstatechange', check);
-      resolve();
+      resolve(undefined);
     };
     const check = () => { if (pc.iceGatheringState === 'complete') finish(); };
     const timer = setTimeout(finish, 2500);
@@ -62,6 +63,7 @@ async function gather(pc) {
   });
 }
 
+/** @param {BridgeOptions} options @returns {NetBridge} */
 export function createNetBridge({
   iceServers = defaultIce, signalUrl = '/signal', allowRelay = true, fallbackMs = 10000,
   onLinkChange, onPeerEvent, onMessage, onStatus,
@@ -71,6 +73,7 @@ export function createNetBridge({
   let localPeerId = 0, isHost = false, roomCode = '', error = '';
   let txPackets = 0, rxPackets = 0, txBytes = 0, rxBytes = 0;
   const current = p => peers.get(p.id) === p;
+  /** @returns {NetState} */
   function getState() {
     const active = [...peers.values()].filter(p => p.mode);
     const transportMode = active.some(p => p.mode === 'ws-relay') ? 'ws-relay'
@@ -113,6 +116,7 @@ export function createNetBridge({
     if (localPeerId) link(0, false);
     else status();
   }
+  /** @param {SignalRequest} message */
   function post(message) {
     if (socket?.readyState !== 1) return false;
     const text = JSON.stringify(message);
@@ -134,6 +138,12 @@ export function createNetBridge({
     try { dc.send(frame); return true; }
     catch { return false; }
   }
+  /**
+   * @param {number} channel
+   * @param {number} targetPeerId
+   * @param {number} msgType
+   * @param {Uint8Array | ArrayBuffer} payload
+   */
   function send(channel, targetPeerId, msgType, payload) {
     if (![0, 1].includes(channel) || !Number.isInteger(msgType) || msgType < 1 || msgType > 12) return 0;
     const data = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
@@ -255,6 +265,7 @@ export function createNetBridge({
       if (current(p) && !p.mode) post({ type: 'signal', to: p.id, payload: pc.localDescription });
     }).catch(() => fail(p));
   }
+  /** @param {SignalRequest} request @param {string} [url] @returns {Promise<string>} */
   function connect(request, url) {
     disconnect();
     const ws = socket = new WebSocket(url || signalUrl);
@@ -273,9 +284,11 @@ export function createNetBridge({
       ws.onclose = () => stop('Signaling disconnected');
       ws.onmessage = ({ data }) => {
         if (socket !== ws) return;
+        /** @type {SignalResponse} */
         let m;
         try { m = JSON.parse(data); } catch { return; }
-        const p = peers.get(m.from);
+        if (!m || typeof m !== 'object') return;
+        const p = 'from' in m ? peers.get(m.from) : undefined;
         switch (m.type) {
           case 'error':
             if (pending) stop(m.message);
@@ -363,6 +376,14 @@ export function createNetRxRing(capacity = 262144) {
   return sab;
 }
 
+/**
+ * @param {SharedArrayBuffer | null} sab
+ * @param {Uint8Array | null} payload
+ * @param {1 | 2 | 3} kind
+ * @param {number} a
+ * @param {number} b
+ * @param {number} c
+ */
 export function pushNetRxEvent(sab, kind, a, b, c, payload = null) {
   if (!sab) return false;
   const hdr = new Int32Array(sab, 0, 16);
@@ -394,7 +415,7 @@ export function pushNetRxEvent(sab, kind, a, b, c, payload = null) {
   const first = Math.min(16, cap - w);
   data.set(hdrBytes.subarray(0, first), w);
   if (first < 16) data.set(hdrBytes.subarray(first), 0);
-  if (len > 0) {
+  if (len > 0 && payload) {
     const pOff = (w + 16) & mask;
     const pFirst = Math.min(len, cap - pOff);
     data.set(payload.subarray(0, pFirst), pOff);
@@ -404,6 +425,11 @@ export function pushNetRxEvent(sab, kind, a, b, c, payload = null) {
   return true;
 }
 
+/**
+ * @param {SharedArrayBuffer} sab
+ * @param {Uint8Array | null} scratch
+ * @param {(kind: number, a: number, b: number, c: number, payload: Uint8Array|null) => void} onEvent
+ */
 export function drainNetRxEvents(sab, onEvent, scratch = null) {
   if (!sab) return 0;
   const hdr = new Int32Array(sab, 0, 16);

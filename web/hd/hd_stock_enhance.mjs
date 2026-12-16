@@ -5,6 +5,7 @@ export const ENHANCE_VERSION = 1;
 const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** @type {(a: number[], b: number[]) => number[]} */
 const cross = ([x, y, z], [u, v, w]) => [y * w - z * v, z * u - x * w, x * v - y * u];
 const length = (a) => Math.sqrt(dot(a, a));
 const unit = (a) => {
@@ -97,6 +98,7 @@ function classify(a, w, h, sharpness) {
 // clearcoat, emission) and normal (XY, glass, AO). Let the GPU bilinear
 // sampler reconstruct low-frequency masks. packed adds a padded bottom
 // strip for both auxiliary textures, sharing the albedo upload.
+/** @param {Uint8Array} rgba @param {number} w @param {number} h */
 export function enhanceStockTexture(rgba, w, h, { sharpness = 0.19, packed = false } = {}) {
   if (
     !Number.isSafeInteger(w) ||
@@ -387,6 +389,10 @@ function lenses(b, panels) {
   return batch({ ...b, materialClass: 'emissive', stockLens: true, alphaTest: false }, out);
 }
 // Split the welded corner fans at boundaries, creases and non-manifold edges.
+/**
+ * @param {{batches: object[], bounds: {min: number[], max: number[]}}} model
+ * @param {{axles?: number[][], xform?: ArrayLike<number>, seams?: Map<string, object[]>, panels?: object[], creaseDegrees?: number}} options
+ */
 function refine(model, { axles = [], xform: m, seams, panels = [], creaseDegrees = 46 }) {
   function arch(a, b) {
     for (let [x, y, z, r] of axles) {
@@ -514,7 +520,7 @@ function refine(model, { axles = [], xform: m, seams, panels = [], creaseDegrees
           .map((v, i) => Math.round((v + m[9 + i]) * 2000))
           .join('/');
         if (!seams.has(key)) seams.set(key, []);
-        seams.get(key).push({ m, u, n: world(u.lit) });
+        seams.get(key)?.push({ m, u, n: world(u.lit) });
       }
   // Evaluate each cubic PN edge once at t=.5. Both sides split together,
   // with independent UVs. Bound travel by the smaller incident altitude.
@@ -595,6 +601,7 @@ function finish(mesh, batches) {
 // Limit the WC exception to wheel stems so the clown car keeps its trim.
 const preserveGeometry = (mesh) =>
   mesh.enhanceVersion || mesh.batches.some((b) => b.indices) || /^w[ocde]\d\d[lr]wl/i.test(mesh.name);
+/** @param {import('../../types/hd').GeoModel | null} mesh */
 export function enhanceStockGeometry(mesh, opts = {}) {
   if (!mesh || preserveGeometry(mesh)) return mesh;
   return finish(mesh, wheel(mesh) ?? refine(mesh, opts)());
@@ -670,9 +677,14 @@ function assembly(models, entities, opts) {
 
 // The guest supplies steering in the pose, but rolling in the material.
 // Static caps need the equivalent local-X rotation about the offset hub.
+/**
+ * @param {Float64Array | number[]} pose
+ * @param {number} [spin]
+ * @param {import('../../types/hd').GeoModel} model
+ */
 export function wheelPose(pose, model, spin) {
-  if (!Number.isFinite(spin) || !model.bounds ||
-      model.batches.some(b => b.tmtName || /\.tmt$/i.test(b.rawTexName ?? b.texName))) return pose;
+  if (spin === undefined || !Number.isFinite(spin) || !model.bounds ||
+      model.batches.some(b => b.tmtName || /\.tmt$/i.test(b.rawTexName ?? b.texName ?? ''))) return pose;
   const { min, max } = model.bounds;
   const y = (min[1] + max[1]) / 2, z = (min[2] + max[2]) / 2;
   const c = Math.cos(spin), s = Math.sin(spin), out = pose.slice();

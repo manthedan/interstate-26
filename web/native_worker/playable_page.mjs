@@ -1,3 +1,4 @@
+/** @import { GameWorker, WorkerMessage } from '../../types/worker' */
 import './playable_layout.mjs';
 import { createMusicTrackUrlMap } from './playable_intake.mjs';
 import { createPlayableDisplay } from './playable_display.mjs';
@@ -9,6 +10,16 @@ import { createGamepadBridge } from './playable_gamepad.mjs';
 import { createAutoReverse, createControlsController } from './playable_controls.mjs';
 import { nextSession, nextEscape, isPaused, inputMode } from './playable_session.mjs';
 
+/**
+ * @overload
+ * @param {'playable_net.mjs'} name
+ * @returns {Promise<typeof import('../net/playable_net.mjs')>}
+ */
+/**
+ * @overload
+ * @param {'playable_net_ui.mjs'} name
+ * @returns {Promise<typeof import('../net/playable_net_ui.mjs')>}
+ */
 async function importNet(name) {
   try {
     return await import(`./net/${name}`);
@@ -33,15 +44,17 @@ const [netMod, netUiMod] = await Promise.all([
 ]);
 // Each attempt owns its worker and shared buffers. Install game listeners
 // only after ready, so a canceled attempt cannot deliver into the next one.
-let worker, inputSab, audioSab, netRxSab;
+/** @type {MessageEvent<WorkerMessage>[]} */
 const bootEvents = [];
 function startSession() {
-  inputSab = new SharedArrayBuffer(4096);
-  audioSab = createAudioRing(16384);
-  netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
-  worker = new Worker('./playable_worker.mjs', { type: 'module' });
+  const inputSab = new SharedArrayBuffer(4096);
+  const audioSab = createAudioRing(16384);
+  const netRxSab = netMod?.createNetRxRing ? netMod.createNetRxRing(262144) : null;
+  const worker = /** @type {GameWorker} */ (new Worker('./playable_worker.mjs', { type: 'module' }));
+  return { worker, inputSab, audioSab, netRxSab };
 }
 
+let resources;
 let pageMeta = { game: 'nitro' };
 if (dropShell) {
   while (!selectedPkg) {
@@ -49,11 +62,12 @@ if (dropShell) {
     if (signal.aborted) continue;
     window.playableState = { ready: false, error: null };
     try {
-      startSession();
-      await new Promise((resolve, reject) => {
+      resources = startSession();
+      const { worker, inputSab, audioSab, netRxSab } = resources;
+      await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         worker.onerror = event => reject(new Error(event.message || 'Worker unavailable'));
-        worker.onmessage = event => {
+        worker.onmessage = (/** @type {MessageEvent<WorkerMessage>} */ event) => {
           const data = event.data;
           if (data.kind === 'progress') dropShell.progress(data.stage, data.fraction);
           else if (data.kind === 'error') reject(new Error(data.message));
@@ -82,13 +96,13 @@ if (dropShell) {
             skipRemoteMovies: Boolean(pkg.skipRemoteMovies),
           },
         });
-      });
+      }));
       selectedPkg = pkg;
     } catch (err) {
-      worker?.terminate();
+      resources?.worker.terminate();
       bootEvents.length = 0;
       if (!signal.aborted) {
-        window.playableState.error = err.message;
+        window.playableState.error = err instanceof Error ? err.message : String(err);
         dropShell.fail(err);
       }
     }
@@ -110,35 +124,48 @@ if (dropShell) {
     if (res.ok) pageMeta = await res.json();
   } catch {}
   profile = pageMeta.game || 'nitro';
-  startSession();
+  resources = startSession();
 }
+if (!resources) throw Error('Missing session');
+const { worker, inputSab, audioSab, netRxSab } = resources;
 
 document.title = profile === 'base' ? "Interstate '76" : "Interstate '76 — Nitro Pack";
 
-const stageEl = document.querySelector('#stage');
-const canvas = document.querySelector('#screen');
-const hdCanvas = document.querySelector('#hd-screen');
-const hdHudCanvas = document.querySelector('#hd-hud');
-const hdMovieEl = document.querySelector('#hd-movie');
-const statusEl = document.querySelector('#status');
-document.querySelector('#player').append(statusEl);
-const perfEl = document.querySelector('#perf');
-const audioEl = document.querySelector('#audio-stats');
-const logEl = document.querySelector('#log');
-const btnViewMode = document.querySelector('#btn-view-mode');
-const btnRenderStyle = document.querySelector('#btn-hd-style');
-const btnLighting = document.querySelector('#btn-hd-lighting');
-const btnFleet = document.querySelector('#btn-hd-fleet');
-const btnHudStyle = document.querySelector('#btn-hud-style');
-const btnHdPack = document.querySelector('#btn-hd-pack');
-const inputHdPack = document.querySelector('#input-hd-pack');
-const btnAudio = document.querySelector('#btn-audio');
-const volInput = document.querySelector('#vol');
-const btnMenuEsc = document.querySelector('#btn-menu-esc');
-const btnPause = document.querySelector('#btn-pause');
-const btnFull = document.querySelector('#btn-fullscreen');
-const btnReset = document.querySelector('#btn-reset-saves');
-const hudKeysEl = document.querySelector('#hud-keys');
+// Both playable shells supply the same controls.
+/** @overload @param {'screen'|'hd-screen'|'hd-hud'} id @returns {HTMLCanvasElement} */
+/** @overload @param {'vol'|'input-hd-pack'} id @returns {HTMLInputElement} */
+/** @overload @param {'hd-movie'} id @returns {HTMLVideoElement} */
+/** @overload @param {'hd-style-select'} id @returns {HTMLSelectElement} */
+/** @overload @param {`btn-${string}`} id @returns {HTMLButtonElement} */
+/** @overload @param {string} id @returns {HTMLElement} */
+function element(id) {
+  return /** @type {HTMLElement} */ (document.getElementById(id));
+}
+
+const stageEl = element('stage');
+const canvas = element('screen');
+const hdCanvas = element('hd-screen');
+const hdHudCanvas = element('hd-hud');
+const hdMovieEl = element('hd-movie');
+const statusEl = element('status');
+element('player').append(statusEl);
+const perfEl = element('perf');
+const audioEl = element('audio-stats');
+const logEl = element('log');
+const btnViewMode = element('btn-view-mode');
+const btnRenderStyle = element('btn-hd-style');
+const btnLighting = element('btn-hd-lighting');
+const btnFleet = element('btn-hd-fleet');
+const btnHudStyle = element('btn-hud-style');
+const btnHdPack = element('btn-hd-pack');
+const inputHdPack = element('input-hd-pack');
+const btnAudio = element('btn-audio');
+const volInput = element('vol');
+const btnMenuEsc = element('btn-menu-esc');
+const btnPause = element('btn-pause');
+const btnFull = element('btn-fullscreen');
+const btnReset = element('btn-reset-saves');
+const hudKeysEl = element('hud-keys');
 
 const display = createPlayableDisplay(canvas);
 const ctrl = new Int32Array(inputSab);
@@ -185,8 +212,8 @@ const fastSim = urlParams.get('fastsim') !== '0';
 const requestedRate = urlParams.get('simfps');
 let simRate = 20;
 try { if (localStorage.getItem('i76-simfps') === '30') simRate = 30; } catch {}
-if (['0', '20', '30', '60'].includes(requestedRate)) simRate = Number(requestedRate);
-const simButton = document.getElementById('btn-sim-rate');
+if (['0', '20', '30', '60'].includes(requestedRate || '')) simRate = Number(requestedRate);
+const simButton = element('btn-sim-rate');
 function updateSimButton() {
   const rate = simRate === 20 ? '1997, 20 Hz' : simRate ? `${simRate} Hz` : 'uncapped';
   simButton.setAttribute('aria-label', 'Physics rate: ' + rate);
@@ -214,7 +241,7 @@ window.playableState = {
 function appendLog(msg) {
   logEl.style.display = 'block';
   logEl.textContent += msg + '\n';
-  if (logEl.textContent.length > 32000) logEl.textContent = logEl.textContent.slice(-24000);
+  if (logEl.textContent && logEl.textContent.length > 32000) logEl.textContent = logEl.textContent.slice(-24000);
   logEl.scrollTop = logEl.scrollHeight;
 }
 
@@ -245,22 +272,22 @@ const hdController = createHdController({
   initialRenderStyle,
   initialLighting,
   initialFleetMode,
-  btnLabs: document.querySelector('#btn-hd-labs'),
-  btnCamera: document.querySelector('#btn-hd-camera'),
-  styleSelect: document.querySelector('#hd-style-select'),
+  btnLabs: element('btn-hd-labs'),
+  btnCamera: element('btn-hd-camera'),
+  styleSelect: element('hd-style-select'),
   onLog: appendLog,
   onStateChange: (s) => { window.playableState.hd = s; },
 });
 window.playableHd = hdController;
 window.playableState.hd = hdController.getState();
 
-const toolbarElForControls = document.querySelector('#toolbar');
-const settings = document.querySelector('#settings');
+const toolbarElForControls = element('toolbar');
+const settings = element('settings');
 settings.addEventListener('beforetoggle', event => {
-  if (event.newState === 'open') {
+  if ('newState' in event && event.newState === 'open') {
     settings.prepend(statusEl);
     releaseAllInputs();
-  } else document.querySelector('#player').append(statusEl);
+  } else element('player').append(statusEl);
 });
 // Native popovers allow Tab to leave. Close when focus moves back to play.
 for (const surface of [canvas, stageEl]) surface?.addEventListener('focus', () => {
@@ -268,11 +295,12 @@ for (const surface of [canvas, stageEl]) surface?.addEventListener('focus', () =
 });
 // Pointer users can resume driving immediately after a quick toggle.
 toolbarElForControls.addEventListener('click', event => {
-  if (event.detail && [btnViewMode, btnRenderStyle, btnAudio, volInput].includes(event.target)) focusGame();
+  if (event.detail && [btnViewMode, btnRenderStyle, btnAudio, volInput].some(button => button === event.target)) focusGame();
 });
 const activeKeys = new Map();
 const heldAutoKeys = new Set();
 let lastEscapeMs = 0;
+/** @type {import('../../types/worker').EscapeStage} */
 let escapeStage = 'idle';
 const keyDownFrame = new Map();
 const mouseDownYield = new Map();
@@ -362,7 +390,7 @@ if (netMod?.createNetBridge) {
   });
   window.playableNet = netBridge;
   window.playableState.net = netBridge.getState();
-  const toolbarEl = document.querySelector('#toolbar');
+  const toolbarEl = element('toolbar');
   if (netUiMod?.createNetUi && toolbarEl) {
     netUi = netUiMod.createNetUi({
       netBridge,
@@ -378,7 +406,7 @@ if (netMod?.createNetBridge) {
 }
 
 // Keep feedback visible over the modal, including in Classic view without an HD HUD.
-const driveToast = document.querySelector('#drive-toast');
+const driveToast = element('drive-toast');
 let driveToastTimer;
 function showDriveToast(enabled) {
   const title = enabled ? 'AUTO-REVERSE: ON' : 'MANUAL SHIFT: ON';
@@ -395,14 +423,14 @@ const controls = createControlsController({
   hudKeysEl,
   onOpen: () => {
     openDialog();
-    document.querySelector('#player').inert = true;
+    element('player').inert = true;
   },
   onClose: () => {
-    document.querySelector('#player').inert = false;
+    element('player').inert = false;
     focusGame();
   },
   onChange: (st) => {
-    if (st.autoReverse !== window.playableState.controls.autoReverse) {
+    if (st.autoReverse !== window.playableState.controls?.autoReverse) {
       releaseAllInputs();
       showDriveToast(st.autoReverse);
     }
@@ -429,6 +457,7 @@ if (btnMenuEsc) {
   };
 }
 
+/** @param {import('../../types/worker').InputEventKind} kind */
 function enqueue(kind, a, b, c) {
   if (kind === 3 && queue.at(-1)?.[0] === 3) queue.pop();
   // The single music player can finish while the guest is waiting for
@@ -753,6 +782,7 @@ const gamepadBridge = createGamepadBridge({
   }
 })(performance.now());
 
+const isShutdown = () => session === 'shutdown';
 let audioRequest = 0;
 async function enableAudio(toggle = false) {
   if (session === 'shutdown' || (audioUnlocked && !toggle)) return;
@@ -773,7 +803,7 @@ async function enableAudio(toggle = false) {
       await audioOut.unlock();
       if (id !== audioRequest) return;
       btnAudio.removeAttribute('aria-busy');
-      if (session === 'shutdown' || audioUnlocked) return;
+      if (isShutdown() || audioUnlocked) return;
       audioUnlocked = true;
       audioOut.setVolume(Number(volInput.value) / 100);
     }
@@ -920,7 +950,7 @@ btnReset.onclick = async () => {
     location.reload();
   } catch (err) {
     btnReset.textContent = 'Reset Saves';
-    statusEl.textContent = 'Reset failed: ' + err.message;
+    statusEl.textContent = 'Reset failed: ' + (err instanceof Error ? err.message : String(err));
   }
 };
 
@@ -936,7 +966,7 @@ function endSession() {
   netUi?.destroy?.();
   netBridge?.disconnect?.();
 }
-worker.onmessage = ({ data }) => {
+worker.onmessage = (/** @type {MessageEvent<WorkerMessage>} */ { data }) => {
   if (session === 'shutdown') return;
   if (data.kind === 'progress') {
     statusEl.textContent = data.stage;
@@ -956,7 +986,7 @@ worker.onmessage = ({ data }) => {
     const { path, deleted, bytes } = data;
     const gated = resettingSaves;
     idbQueue = idbQueue
-      .then(() => (gated && resettingSaves) || (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .then(() => gated && resettingSaves ? undefined : (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
       .catch((err) => appendLog(`IDB save error (${path}): ${err}`));
   } else if (data.kind === 'music') {
     if (data.cmd === 1) musicPlayer.play(data.track);
@@ -985,7 +1015,7 @@ worker.onmessage = ({ data }) => {
       if (hasGdiMenu || data.hdScene?.mapOpen || !data.hdScene?.active3d || (!data.fastSimActive && !canHideSoftwareFrame(hdBefore))) {
         display.present(data.frame.indices, data.frame.palette, curWidth, curHeight, data.frame.paletteSeq);
       }
-      window.playableState.frames++;
+      window.playableState.frames = (window.playableState.frames ?? 0) + 1;
       window.playableState.lastFrameSeq = data.frame.frameSeq;
       recordSimFrame(nowWall);
       if (!data.fastSimActive) escapeStage = nextEscape(escapeStage, 'present');

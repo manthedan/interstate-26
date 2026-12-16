@@ -479,8 +479,12 @@ override WIDTH:f32;override HEIGHT:f32;
 // scene and camera only; render once without it to reset the sample count.
 // Await render(..., {diagnostics:true}) to read this frame's hit counter
 // and optional GPU timestamps. Normal gameplay never waits for GPU readback.
+/** @param {import('../../types/hd').ExperimentOptions} options
+ * @returns {import('../../types/hd').RaytraceRenderer} */
 export function createRaytraceExperimentRenderer({ device, format, canvas }) {
-  const ctx = canvas.getContext('webgpu');
+  const context = canvas.getContext('webgpu');
+  if (!context) throw Error('No WebGPU canvas context');
+  const ctx = context;
   ctx.configure({ device, format, alphaMode: 'opaque' });
   const pipeline = device.createComputePipeline({
     layout: 'auto',

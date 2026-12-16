@@ -16,6 +16,7 @@ function field(b, p, size) {
 
 // LZO1X and LZO1Y share the literal and long-match instructions. State is
 // the preceding literal count, saturated at four (see engine/lzodec.c).
+/** @param {Uint8Array} src @param {number} expectedSize */
 export function decompressLzo(src, expectedSize, isLzo1y = false) {
   if (!Number.isInteger(expectedSize) || expectedSize < 0 || expectedSize > 0xffffff) return null;
   const out = new Uint8Array(expectedSize);
@@ -71,8 +72,10 @@ export function decompressLzo(src, expectedSize, isLzo1y = false) {
 
 // The directory contains both standalone files and PIX manifests. Index only
 // the manifest text and inflate the corresponding PAK on first member access.
-export function parseZfs(bytes) {
-  if (!bytes || bytes.length < 28 || field(bytes, 0, 4) !== 'ZFSF') return null;
+/** @param {Uint8Array | null} source */
+export function parseZfs(source) {
+  if (!source || source.length < 28 || field(source, 0, 4) !== 'ZFSF') return null;
+  const bytes = source;
   const d = view(bytes), u32 = p => d.getUint32(p, true);
   if (u32(4) !== 1 || u32(12) !== 100) return null;
   const xorKey = u32(20), entries = new Map(), visited = new Set();
@@ -134,6 +137,7 @@ for (let i = 0; i < 256; i++) desert.set([i, i * 0.82, i * 0.58], i * 3);
 
 const validImage = (w, h) => w > 0 && h > 0 && w * h <= (64 << 20);
 
+/** @param {Uint8Array | null} bytes */
 export function parseM16(bytes) {
   if (!bytes || bytes.length < 12) return null;
   const d = view(bytes), width = d.getUint32(0, true), height = d.getUint32(4, true) & 0xffffff;
@@ -164,16 +168,22 @@ function indexed(width, height, pixels, palette, key) {
   return { width, height, rgba };
 }
 
+/**
+ * @param {Uint8Array | null} bytes
+ * @param {Uint8Array | null} [paletteRgb]
+ * @returns {import('../../types/hd').MapTile | null}
+ */
 export function parseMapTile(bytes, paletteRgb) {
   if (!bytes || bytes.length < 8) return null;
   const d = view(bytes), width = d.getUint32(0, true), height = d.getUint32(4, true);
   if (!validImage(width, height) || 8 + width * height > bytes.length) return null;
   // Native MAP uses 255. Preserve black at index 0 unless explicitly magenta-keyed.
-  const pal = paletteRgb?.length >= 768 ? paletteRgb : desert;
+  const pal = paletteRgb && paletteRgb.length >= 768 ? paletteRgb : desert;
   const key = pal[0] === 255 && !pal[1] && pal[2] === 255 ? 0 : 255;
   return indexed(width, height, bytes.subarray(8, 8 + width * height), pal, key);
 }
 
+/** @param {Uint8Array | null} bytes */
 export function parsePcx(bytes) {
   if (!bytes || bytes.length < 897 || bytes[0] !== 10 || bytes[2] !== 1 ||
       bytes[3] !== 8 || bytes[65] !== 1) return null;
@@ -220,6 +230,7 @@ function parseVqm(bytes, palette, getBytes) {
   return indexed(width, height, pixels, palette, 255);
 }
 
+/** @param {number[]} vector */
 function unit([x, y, z]) {
   const len = Math.hypot(x, y, z);
   return len > 1e-7 && Number.isFinite(len) ? [x / len, y / len, z / len] : null;
@@ -239,6 +250,7 @@ function faceNormal(corners) {
 
 // Material tags are rendering hints. Flags2 bit 2 indicates cutout surfaces,
 // including lights, so require a warm highlight before inferring emission.
+/** @param {string} name @param {string | null} texture @param {number[]} rgb */
 function material(name, texture, [r, g, b], flags2) {
   if (drivableSurface(name)) return 'road';
   const label = name + ' ' + (texture || '');
@@ -263,6 +275,12 @@ function material(name, texture, [r, g, b], flags2) {
 const creaseCos = Math.cos(55 * Math.PI / 180);
 
 // OEG stores RGB directly, independent of the mission palette.
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} name
+ * @param {Uint8Array} [paletteRgb]
+ * @returns {import('../../types/hd').GeoModel | null}
+ */
 export function parseGeo(bytes, name, paletteRgb) {
   return decodeGeo(bytes, name);
 }
@@ -371,6 +389,7 @@ function terrainFrom(zone, bytes) {
   }
   // Read across patch seams before applying any edits. Only a lone sample
   // outside a tight group qualifies. Retain the upper terrain flag bits.
+  /** @type {[Uint16Array, number, number][]} */
   const repairs = [];
   for (let cell = 0; cell < zone.length; cell++) {
     const block = blocks[zone[cell]];
@@ -382,7 +401,7 @@ function terrainFrom(zone, bytes) {
       const left = decimeters(x - 1, z);
       if (left === undefined || Math.abs(h - left) <= 350) continue;
       const adjacent = [left, decimeters(x + 1, z), decimeters(x, z - 1), decimeters(x, z + 1)];
-      if (!adjacent.every(y => Math.abs(h - y) > 350)) continue;
+      if (!adjacent.every(y => y !== undefined) || !adjacent.every(y => Math.abs(h - y) > 350)) continue;
       adjacent.sort((a, b) => a - b);
       if (adjacent[3] - adjacent[0] <= 250)
         repairs.push([block, i, Math.round((adjacent[1] + adjacent[2]) / 2)]);
@@ -506,6 +525,7 @@ function missionObjects(structures, archive) {
   return objects;
 }
 
+/** @param {Uint8Array | null} bytes @param {import('../../types/hd').I76Archive} archive */
 export function parseMission(bytes, archive, missionPath = '') {
   if (!bytes || bytes.length < 8 || field(bytes, 0, 4) !== 'BWD2') return null;
   let wrld, zone, terName;
@@ -550,6 +570,7 @@ export function parseMission(bytes, archive, missionPath = '') {
 
 // The chassis mesh can be shared across variants. Prefer the source
 // object family when present and the exact VCF -> VDF reference at lookup.
+/** @returns {import('../../types/hd').VdfVehicle | undefined} */
 function vehicleDefinition(bytes) {
   if (!bytes || field(bytes, 0, 4) !== 'BWD2') return;
   let name, source, body;
@@ -563,10 +584,12 @@ function vehicleDefinition(bytes) {
   return { name: name.toUpperCase(), family: (source || body)?.toLowerCase() };
 }
 
+/** @param {{files?: Iterable<[string, Uint8Array | Blob]>, readFileSync?(path: string): Uint8Array | null}} options */
 export function createAssetArchive({ files, readFileSync } = {}) {
   const loose = new Map(), aliases = new Map(), mounts = new Map(), geos = new Map();
   const tables = createMaterialTables(getBytes);
   let textures = new WeakMap(), vehicleNames;
+  /** @param {string} reference @returns {string | undefined} */
   function getVehicleName(reference) {
     if (!reference) return;
     if (!vehicleNames) {
@@ -598,6 +621,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     tables.clear();
     textures = new WeakMap();
   }
+  /** @param {string} relPath @param {Blob | Uint8Array} data */
   function addLoose(relPath, data) {
     const key = pathKey(relPath);
     loose.set(key, { relPath, data });
@@ -619,6 +643,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     }
     return null;
   }
+  /** @param {string} name @param {Uint8Array | null} bytes */
   function addZfs(name, bytes) {
     const zfs = parseZfs(bytes);
     if (zfs) {
@@ -627,6 +652,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     }
     return zfs;
   }
+  /** @param {string} path @returns {Uint8Array | null} */
   function getBytes(path) {
     if (!path || pathKey(path).split('/').includes('..')) return null;
     const data = readLoose(path);
@@ -637,6 +663,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     }
     return null;
   }
+  /** @param {string} path @returns {import('../../types/hd').GeoModel | null} */
   function loadGeo(path, paletteRgb) {
     if (!path) return null;
     let key = pathKey(path);
@@ -651,6 +678,7 @@ export function createAssetArchive({ files, readFileSync } = {}) {
     }
     return geos.get(key);
   }
+  /** @param {string} path @returns {import('../../types/hd').MapTile | null} */
   function loadTexture(path, paletteRgb = desert) {
     if (!path) return null;
     paletteRgb ??= desert;

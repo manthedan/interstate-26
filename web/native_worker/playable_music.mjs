@@ -1,4 +1,5 @@
 // The guest polls MCI status and decides when to restart a finished track.
+/** @param {{baseUrl?: string, trackUrls?: Map<number, string> | null, onEnded?: ((track: number) => void) | null, AudioCtor?: typeof Audio}} options */
 export function createMusicPlayer({
   baseUrl = '/assets/music', trackUrls = null, onEnded = null, AudioCtor = globalThis.Audio,
 } = {}) {

@@ -104,6 +104,11 @@ function offsetAt(track,time) {
   return scale(track.offset, Math.exp(-Math.max(0,time-track.corrected)/110));
 }
 
+/**
+ * @param {import('../../types/hd').SceneInterpolator} baseInterpolator
+ * @param {import('../../types/net').SmoothingOptions} options
+ * @returns {import('../../types/net').NetSceneSmoother}
+ */
 export function createNetSceneSmoother(baseInterpolator, options = {}) {
   const limit = clamp(options.maxExtrapolationMs ?? 150,0,150);
   const tracks = new Map(), owners = new Map();

@@ -4,6 +4,7 @@ export const STYLIZED_MODES = Object.freeze(['dither', 'vector', 'diorama', 'cla
 
 // hd_renderer projects with dot products instead of a matrix. Use the final
 // chase/VFX camera (absolute eye, before the renderer's 64 m origin shift).
+/** @param {import('../../types/hd').Camera} camera @param {number} width @param {number} height */
 export function stylizedCamera({ eye, right, up, forward, fovTanHalf }, width, height) {
   const sy = 1 / (0.75 * (fovTanHalf > 0 ? fovTanHalf : 1));
   const sx = sy * height / width, a = 3000 / 2999.94;
@@ -213,6 +214,8 @@ fn occlusion(p:vec2i,z:f32) -> f32 {
 // One render per queue submission. Matrices are column-major, WebGPU z in
 // [0,1]. Keep absolute matrices in doubles until removing the eye translation.
 // Set stopMotion=true to hold whole clay frames, including camera motion.
+/** @param {Pick<import('../../types/hd').ExperimentOptions, 'device' | 'format'>} options
+ * @returns {import('../../types/hd').StyleProcessor} */
 export function createStylizedPostProcessor({ device, format }) {
   const module = device.createShaderModule({ label: 'HD experimental styles', code: shader });
   const layout = device.createBindGroupLayout({

@@ -9,6 +9,7 @@ function field(b, start, size) {
   return decoder.decode(b.subarray(start, end)).trimEnd();
 }
 
+/** @param {Uint8Array | null} bytes @returns {import('../../types/hd').TmtTable | null} */
 export function parseTmtTable(bytes) {
   if (!bytes || bytes.length < 72) return null;
   const d = view(bytes), kind = d.getUint32(20, true), count = d.getUint32(24, true);
@@ -51,6 +52,7 @@ function config(bytes, tag, size) {
   return null;
 }
 
+/** @param {Uint8Array | null} bytes */
 export function parseVcfInfo(bytes) {
   const b = config(bytes, 'VCFC', 42);
   if (!b) return null;
@@ -70,9 +72,11 @@ for (const level of [1, 3, 5]) {
 for (let i = 1; i <= 12; i++) slots.push(`vc c${i} tp.map`);
 slots.push('v1 bo dy.map');
 
+/** @param {Uint8Array | null} bytes */
 export function parseVtfBindings(bytes, name = '') {
   const b = config(bytes, 'VTFC', 29 + 13 * slots.length);
   if (!b) return null;
+  /** @type {Map<string, string>} */
   const bindings = new Map();
   let scheme = Number(/(\d)(?:\.vtf)?$/i.exec(name)?.[1]) || null;
   for (const [i, slot] of slots.entries()) {
@@ -90,6 +94,12 @@ const index = (value, size) => Number.isFinite(value) ? Math.max(0, Math.min(siz
 // matState accepts vtfName or vcfName, optional numeric scheme for a
 // family fallback, and zero-based row, frame or damageTier per panel.
 // Never retain the selected frame on shared mesh or descriptor objects.
+/**
+ * @param {import('../../types/hd').MatState} matState
+ * @param {string} geoName
+ * @param {string | null} rawTexName
+ * @param {Pick<import('../../types/hd').I76Archive, 'getTmtTable' | 'getVtfBindings' | 'getVcfInfo'>} archive
+ */
 export function resolveMaterialFrame(archive, geoName, rawTexName, matState = {}) {
   const raw = rawTexName ? base(rawTexName) : null;
   let target = raw;
@@ -114,6 +124,8 @@ export function resolveMaterialFrame(archive, geoName, rawTexName, matState = {}
     isTransparent: /^(blade|wa..l[sfv]|zswl|zretc_|hl)/.test(texName) };
 }
 
+/** @param {(name: string) => Uint8Array | null} getBytes
+ * @returns {import('../../types/hd').MaterialTables} */
 export function createMaterialTables(getBytes) {
   const cache = new Map();
   function reader(ext, parse) {
@@ -135,6 +147,7 @@ export function createMaterialTables(getBytes) {
   return tables;
 }
 
+/** @param {string | null} texName */
 export function classifyRoadSurface(texName) {
   const name = base(texName || '');
   if (/lot|forecourt|_\dlt_/.test(name)) return 'lot';
@@ -144,6 +157,7 @@ export function classifyRoadSurface(texName) {
   return 'asphalt';
 }
 
+/** @param {string} name */
 export function drivableSurface(name) {
   if (/^i[cgjlmtxy]\d[_a][adw]\d{3}$/.test(name)) return 'junction';
   if (/^..\d[_a]lot\d$/.test(name)) return 'lot';
