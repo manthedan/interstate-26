@@ -2071,11 +2071,20 @@ export async function createHdRenderer(canvas, { preferWebGpu = true, onLog = ()
     // reports shader validation failures asynchronously, after submission.
     async validateStyle(scene, now, options) {
       if (api.backend !== 'webgpu') return this.render(scene, now, options);
+      const style = options?.style;
       device.pushErrorScope('validation');
-      let error;
-      try { this.render(scene, now, options); }
-      finally { error = await device.popErrorScope(); }
-      if (error) throw error;
+      let error, created;
+      try {
+        this.render(scene, now, options);
+        created = style && renderers.get(style);
+      } finally { error = await device.popErrorScope(); }
+      if (error) {
+        if (created && renderers.get(style) === created) {
+          renderers.delete(style);
+          created.renderer.destroy?.();
+        }
+        throw error;
+      }
     },
     setCameraMode(mode) {
       cameraMode = mode === 'classic' ? 'classic' : 'modern';

@@ -154,7 +154,7 @@
   const input = byId('input-folder'), resume = byId('btn-resume-folder')
   const progressBox = byId('recomp-progress'), bar = byId('recomp-bar')
   const retry = byId('retry'), pick = byId('btn-pick-folder')
-  let attempt, remembered, select, timer
+  let attempt, remembered, select, timer, fallbackChoices
   function begin() {
     attempt?.abort()
     attempt = new AbortController()
@@ -173,6 +173,7 @@
     picker.hidden = false
     progressBox.hidden = retry.hidden = true
     notice.textContent = message
+    if (!picker.childElementCount && fallbackChoices) fallbackChoices(Boolean(message))
     pick.focus()
   }
   function progress(stage, fraction) {
@@ -206,6 +207,7 @@
       return next
     },
     choose, progress, fail,
+    setFallbackChoices(fn) { fallbackChoices = fn },
     get revision() { return revision },
     ready() {
       clearTimeout(timer)

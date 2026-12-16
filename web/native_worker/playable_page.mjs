@@ -954,8 +954,9 @@ worker.onmessage = ({ data }) => {
     else hdController.populateFromServerMeta(pageMeta);
   } else if (data.kind === 'vfs-dirty') {
     const { path, deleted, bytes } = data;
+    const gated = resettingSaves;
     idbQueue = idbQueue
-      .then(() => resettingSaves || (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .then(() => (gated && resettingSaves) || (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
       .catch((err) => appendLog(`IDB save error (${path}): ${err}`));
   } else if (data.kind === 'music') {
     if (data.cmd === 1) musicPlayer.play(data.track);

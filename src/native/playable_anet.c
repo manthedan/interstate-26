@@ -239,7 +239,12 @@ static void reset(PlayableAnet *a) {
     a->next_id = 0;
 }
 static void leave(PlayableAnet *a) {
-    if (a->host) tx(a, 0, ANET_WIRE_SESSION_CLOSE, a->desc + KARMA, 2);
+    if (a->host) {
+        /* Route non-host departures through the host so roster updates stay
+         * ordered against same-transport rejoins on every reliable channel. */
+        uint32_t dest = a->host == a->stats.local_peer_id ? 0 : a->host;
+        tx(a, dest, ANET_WIRE_SESSION_CLOSE, a->desc + KARMA, 2);
+    }
     reset(a);
     a->frozen[0] = 0;
 }
@@ -504,7 +509,8 @@ void playable_anet_rx(PlayableAnet *a, uint32_t peer, PlayableAnetWireType kind,
         if (n == 2) {
             Listing *l = listing(a, peer);
             if (l && u16(l->bytes + KARMA) == u16(b)) l->host = 0;
-            if (u16(a->desc + KARMA) == u16(b)) drop(a, peer, 1);
+            if (u16(a->desc + KARMA) == u16(b) && (hosting || peer == a->host))
+                drop(a, peer, peer == a->host);
         }
         return;
     case ANET_WIRE_JOIN_REQ:

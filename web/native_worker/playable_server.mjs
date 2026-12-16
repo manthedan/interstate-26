@@ -159,21 +159,28 @@ if (drop && picker) {
     const res = await fetch('/dev-assets/manifest.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw Error('HTTP ' + res.status);
     const { games = [] } = await res.json();
-    if (!drop.revision && games.length) {
-      const autoPkg = autoGame && games.find(g => g.game === autoGame);
-      notice.textContent = 'Choose a game or drop a local GOG folder above.';
-      for (const pkg of games) {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.dataset.devGame = pkg.game;
-        const detail = document.createElement('small');
-        const mb = (pkg.preloadBytes / 1e6).toFixed(0);
-        detail.textContent = \`Dev server · \${mb} MB preload · \${pkg.musicTracks} MP3 tracks · skips FMVs unless ?movies=1\`;
-        card.append(\`Play \${pkg.label}\`, detail);
-        card.onclick = () => chooseDev(pkg);
-        picker.append(card);
+    if (games.length) {
+      const renderDevChoices = (keepNotice = false) => {
+        if (!keepNotice) notice.textContent = 'Choose a game or drop a local GOG folder above.';
+        picker.replaceChildren();
+        for (const pkg of games) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.dataset.devGame = pkg.game;
+          const detail = document.createElement('small');
+          const mb = (pkg.preloadBytes / 1e6).toFixed(0);
+          detail.textContent = \`Dev server · \${mb} MB preload · \${pkg.musicTracks} MP3 tracks · skips FMVs unless ?movies=1\`;
+          card.append(\`Play \${pkg.label}\`, detail);
+          card.onclick = () => chooseDev(pkg);
+          picker.append(card);
+        }
+      };
+      drop.setFallbackChoices?.(renderDevChoices);
+      if (!drop.revision) {
+        const autoPkg = autoGame && games.find(g => g.game === autoGame);
+        renderDevChoices(false);
+        if (autoPkg) chooseDev(autoPkg);
       }
-      if (autoPkg) chooseDev(autoPkg);
     }
   } catch (err) {
     if (!drop.revision) notice.textContent = 'Dev assets unavailable. Open a local folder or reload to retry.';

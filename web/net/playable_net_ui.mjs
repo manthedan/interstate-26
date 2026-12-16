@@ -88,8 +88,7 @@ export function createNetUi({
   function cancel(message = '') {
     action++;
     if (notice.textContent === 'Copying…') notice.textContent = '';
-    const s = net.getState();
-    if (!pending && !(s.connected && !s.roomCode && !s.peerCount)) return;
+    if (!pending) return;
     net.disconnect();
     el('copy-answer').hidden = el('copy-offer').hidden = true;
     busy(false);
