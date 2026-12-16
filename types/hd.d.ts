@@ -1,11 +1,13 @@
-type Assets = typeof import('../web/hd/i76_assets.mjs')
-type Tables = typeof import('../web/hd/hd_material_tables.mjs')
+type Assets = typeof import('../web/hd/i76_assets.mts')
+type Tables = typeof import('../web/hd/hd_material_tables.mts')
 export type I76Archive = ReturnType<Assets['createAssetArchive']>
 export interface GeoModel {
   name: string
   bounds: { min: number[]; max: number[]; radius: number }
-  batches: Array<{ vertices: Float32Array; vertexCount: number; texName: string | null
+  batches: Array<{ stockLens?: boolean; vertices: Float32Array; indices?: Uint32Array; surfaceType?: string; vertexCount: number; texName: string | null
     tmtName?: string | null; rawTexName: string | null; materialClass: string; alphaTest: boolean }>
+  enhanceVersion?: number
+  shadowMesh?: GeoModel
   drivableSurface: string | null
   surfaceType: string | null
 }
@@ -15,6 +17,10 @@ export type VcfInfo = NonNullable<ReturnType<Tables['parseVcfInfo']>>
 export type VtfBindings = NonNullable<ReturnType<Tables['parseVtfBindings']>>
 export interface TmtTable { kind: number; rows: number; cols: number; frames: string[][] }
 export interface MatState {
+  sourceAgeMs?: number
+  expired?: boolean
+  anchored?: boolean
+  active?: boolean
   rootId?: number
   generation?: number
   family?: string
@@ -31,8 +37,11 @@ export interface MatState {
   damageTier?: number
 }
 export interface HdEntity {
+  rootId?: number
   id: number
   asset: string
+  radius?: number
+  grounded?: boolean
   classId: number
   vehicleRootId?: number
   parentId?: number
@@ -76,25 +85,47 @@ export interface MaterialTelemetry {
   chassisHeadingDeg?: number
   cockpitMirrorPose?: CockpitMirrorPose
 }
+export interface RackItem {
+  name: string
+  slot?: number
+  active?: boolean
+  selected?: boolean
+  firing?: boolean
+  broken?: boolean
+  ammo?: number
+  maxAmmo?: number
+}
 export interface HdTelemetry extends Partial<MaterialTelemetry> {
+  airborne?: boolean
+  grounded?: boolean
+  brake?: number
+  wheelspin?: boolean
+  handbrake?: boolean
+  hardBraking?: boolean
+  primaryWeapon?: RackItem
+  weapons?: RackItem[]
+  armor?: Record<string, {cur: number, max: number, pct: number} | null>
+  wheels?: {name: string, intact?: boolean, pct?: number}[]
   gear?: string
   rpm?: number
   throttle?: number
   wrecked?: boolean
-  enemies?: { id: number; x: number; y: number; z: number; armorPct: number; chassisPct?: number }[]
+  target?: {id: number, name: string | false, kind: string, worldPos: number[], distanceM: number, bearingDeg: number, radius: number, armorPct?: number, chassisPct?: number} | null
+  enemies?: { id: number; x: number; y: number; z: number; kind: string; locked: boolean; wrecked?: boolean; armorPct?: number; chassisPct?: number }[]
   wrecks?: number[]
   playerPos: ArrayLike<number> | null
   speedMph: number
   headingDeg: number
   firing: boolean
-  radarContacts: { dx: number; dz: number; kind: string }[]
+  radarBlips?: {locked?: boolean, dx: number, dz: number, kind: string}[]
+  radarContacts: { locked?: boolean; dx: number; dz: number; kind: string }[]
 }
 export interface Camera {
   subjectEntity?: number
-  eye: ArrayLike<number>
-  right: ArrayLike<number>
-  up: ArrayLike<number>
-  forward: ArrayLike<number>
+  eye: number[]
+  right: number[]
+  up: number[]
+  forward: number[]
   fovTanHalf: number
   mode: number
   usable: boolean
@@ -110,11 +141,11 @@ export interface HdScene {
   simPeriodMs?: number
   camera: Camera | null
   entities: HdEntity[]
-  vehicleRoots: { id: number; xform: Float64Array; isPlayer: boolean }[]
+  vehicleRoots: { id: number; xform: Float64Array; isPlayer: boolean, wrecked?: boolean, grounded?: boolean }[]
   telemetry: HdTelemetry
   materialTelemetry: MaterialTelemetry
-  flames: object[]
-  equipment?: object
+  flames: {id: number, owner: number, points: number[][]}[]
+  equipment?: {dropSlot?: number, linkedSlots?: number[], specials?: (RackItem & {slot: number})[]}
 }
 export interface SceneInterpolator {
   setMultiplayer?(active: boolean, rtt?: number): void
@@ -123,7 +154,7 @@ export interface SceneInterpolator {
   reset(): void
 }
 export interface ExperimentOptions { device: GPUDevice; format: string; canvas: HTMLCanvasElement; depthFormat?: string }
-export type MissionLighting = ReturnType<typeof import('../web/hd/hd_mission_sky.mjs').deriveMissionLighting>
+export type MissionLighting = ReturnType<typeof import('../web/hd/hd_mission_sky.mts').deriveMissionLighting>
 export interface RoadRibbon {
   rearIndices?: Uint32Array
   vertices: Float32Array
@@ -138,9 +169,9 @@ export interface RoadRibbon {
   route: number[][]
   xform: number[]
 }
-export type HdHud = ReturnType<typeof import('../web/hd/hd_hud.mjs').createHdHudOverlay>
-export type RoadAtlas = ReturnType<typeof import('../web/hd/hd_map.mjs').createRoadAtlas>
-export type HdController = ReturnType<typeof import('../web/native_worker/playable_hd_bridge.mjs').createHdController>
+export type HdHud = ReturnType<typeof import('../web/hd/hd_hud.mts').createHdHudOverlay>
+export type RoadAtlas = ReturnType<typeof import('../web/hd/hd_map.mts').createRoadAtlas>
+export type HdController = ReturnType<typeof import('../web/native_worker/playable_hd_bridge.mts').createHdController>
 export interface ControllerState {
   mode: string
   phase: string
@@ -215,16 +246,18 @@ export type GuestSurface = 'movie' | 'menu' | 'pause-peek' | 'map' | 'drive'
 export type Presentation = 'classic' | 'movie' | 'movie-paused' | 'hd-map' | 'hd-3d' | 'hd-split'
 export interface HdModules {
   'i76_assets.mjs': Assets
-  'hd_scene_extract.mjs': typeof import('../web/hd/hd_scene_extract.mjs')
-  'hd_net_smooth.mjs': typeof import('../web/hd/hd_net_smooth.mjs')
-  'hd_pack_loader.mjs': typeof import('../web/hd/hd_pack_loader.mjs')
-  'hd_renderer.mjs': typeof import('../web/hd/hd_renderer.mjs')
-  'hd_hud.mjs': typeof import('../web/hd/hd_hud.mjs')
-  'hd_map.mjs': typeof import('../web/hd/hd_map.mjs')
+  'hd_scene_extract.mjs': typeof import('../web/hd/hd_scene_extract.mts')
+  'hd_net_smooth.mjs': typeof import('../web/hd/hd_net_smooth.mts')
+  'hd_pack_loader.mjs': typeof import('../web/hd/hd_pack_loader.mts')
+  'hd_renderer.mjs': typeof import('../web/hd/hd_renderer.mts')
+  'hd_hud.mjs': typeof import('../web/hd/hd_hud.mts')
+  'hd_map.mjs': typeof import('../web/hd/hd_map.mts')
 }
 export interface Terrain {
   heightAt(x: number, z: number): number
   patchSize: number
+  patchDim: number
+  sampleStep: number
   gridDim: number
   usedCells?: number
   zone: Uint8Array
@@ -235,18 +268,47 @@ export interface Terrain {
 }
 export interface Road {
   route?: number[][]
+  leftWidth?: Float64Array
+  rightWidth?: Float64Array
+  leftPos?: Float64Array
+  rightPos?: Float64Array
   points: ArrayLike<number>
   texName: string
   width: number
   surfaceType?: string
 }
+export interface Placement {
+  asset?: string
+  name?: string
+  geoName?: string
+  sdfName?: string
+  drivableSurface?: string | null
+  surfaceType?: string | null
+  xform?: ArrayLike<number>
+  model?: GeoModel
+  isBuilding?: boolean
+  label?: string
+  radius?: number
+  pos?: number[]
+  position?: number[]
+  x?: number
+  z?: number
+  bounds?: GeoModel["bounds"]
+  classId?: number
+}
 export interface RoadWorld {
+  missionPath: string
+  entities?: Placement[]
+  objects?: Placement[]
+  sky?: { sunDir?: number[] | null, sunRgb?: number[], ambientRgb?: number[], fogStart?: number, fogEnd?: number, horizonRgb?: number[], zenithRgb?: number[] }
+  terrainTexRgba?: MapTile | null | ""
+  terrainTexName?: string | null
   roads: Road[]
   terrain: Terrain | null
   archive?: I76Archive
   paletteRgb?: Uint8Array
 }
-export type RoadZones = ReturnType<typeof import('../web/hd/hd_road_surface.mjs').buildDrivableExclusionZones>
+export type RoadZones = ReturnType<typeof import('../web/hd/hd_road_surface.mts').buildDrivableExclusionZones>
 export interface TireEvent {
   pos: number[]
   vel: number[]
@@ -256,6 +318,7 @@ export interface TireEvent {
   isPlayer: boolean
 }
 export interface GlbPrimitive {
+  indexComponentType?: number
   positions: ArrayLike<number>
   normals?: ArrayLike<number>
   colors?: ArrayLike<number>
@@ -279,6 +342,14 @@ export interface ExperimentRenderer {
   resize(width: number, height: number): void
   render(scene: HdScene, dtSec?: number, options?: {
     lightingPreset?: string
+    sunDir?: number[]
+    accumulate?: boolean
+    velocity?: boolean
+    targetView?: GPUTextureView
+    depthView?: GPUTextureView
+    view?: GPUTextureView
+    target?: GPUTextureView
+    scale?: number
     dynamicResolution?: boolean
     diagnostics?: boolean
     modelFor?(entity: HdEntity): GeoModel | null
@@ -338,7 +409,7 @@ export interface RenderOptions {
   biome?: boolean
   bloom?: boolean
 }
-export type HdPack = ReturnType<typeof import('../web/hd/hd_pack_loader.mjs').createRemasterPack>
+export type HdPack = ReturnType<typeof import('../web/hd/hd_pack_loader.mts').createRemasterPack>
 export interface HdRenderer {
   readonly backend: string
   validateStyle(scene: HdScene, now: number, options: RenderOptions): Promise<void>
@@ -348,6 +419,9 @@ export interface HdRenderer {
   resize(width: number, height: number, dpr?: number): void
   render(scene: HdScene, wallMs?: number, options?: RenderOptions): void
   getStats(): NonNullable<ControllerState['stats']> & {
+    renderStyle?: string
+    lastCamera?: Camera
+    glbOverrides?: number
     triangles: number
     entities: number
     lightingPreset: string
@@ -355,7 +429,7 @@ export interface HdRenderer {
     vfxParticles: number
     activeExplosions: number
     mirrorSource?: CanvasImageSource | null
-    combat?: object
+    combat?: {hit?: {delta: number}, destroyed?: number}
     experiment?: object | null
   }
   isBusy(): boolean

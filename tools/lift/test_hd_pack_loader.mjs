@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSampleGlb, createRemasterPack, createHdPackLoader, parseGlb } from '../../web/hd/hd_pack_loader.mjs'
+import { buildSampleGlb, createRemasterPack, createHdPackLoader, parseGlb } from '../../web/hd/hd_pack_loader.mts'
 
 const positions = [0,0,0, 1,0,0, 0,1,0]
 const png = Uint8Array.from(Buffer.from(

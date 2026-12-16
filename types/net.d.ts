@@ -44,7 +44,7 @@ export interface NetBridge {
   readonly inviteUrl: string
   readonly transportMode: NetState['transportMode']
 }
-export type NetUi = ReturnType<typeof import('../web/net/playable_net_ui.mjs').createNetUi>
+export type NetUi = ReturnType<typeof import('../web/net/playable_net_ui.mts').createNetUi>
 export interface NetUiOptions {
   netBridge: NetBridge
   toolbarEl: HTMLElement

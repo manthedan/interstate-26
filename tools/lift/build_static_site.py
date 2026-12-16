@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Build the self-contained browser player for a COOP/COEP host."""
 import argparse
+import json
+from tempfile import TemporaryDirectory
+from time import perf_counter
 import runpy
 import shutil
 import subprocess
@@ -18,6 +21,7 @@ if not NOTICES.is_dir():
 def browser_source(dest):
     if dest == 'index.html':
         return 'web/native_worker/playable_drop.html'
+    dest = dest.removesuffix('.mjs') + '.mts'
     return 'web/' + dest if '/' in dest else 'web/native_worker/' + dest
 
 
@@ -125,6 +129,34 @@ def write_notices(out: Path) -> None:
             archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
 
 
+def compiler():
+    version = '5.8.3'
+    cache = Path.home() / '.npm/_npx'
+    for folder in [ROOT / 'node_modules/typescript', *cache.glob('*/node_modules/typescript')]:
+        try:
+            if (json.loads((folder / 'package.json').read_text()).get('version') == version
+                    and (folder / 'bin/tsc').is_file()):
+                return ['node', str(folder / 'bin/tsc')]
+        except (OSError, ValueError):
+            continue
+    return ['npx', '--yes', '--package=typescript@' + version, 'tsc']
+
+
+def emit_browser_files(out, files):
+    with TemporaryDirectory() as temp:
+        start = perf_counter()
+        subprocess.run([*compiler(), '-p', 'tsconfig.emit.json', '--outDir', temp],
+                       cwd=ROOT, check=True)
+        print(f'Browser TypeScript emit: {perf_counter() - start:.2f}s')
+        for source, dest in files:
+            src = ROOT / source
+            if src.suffix == '.mts':
+                src = Path(temp) / src.relative_to(ROOT / 'web').with_suffix('.mjs')
+            target = out / dest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', type=Path, default=ROOT / 'dist')
@@ -156,13 +188,7 @@ def main():
 
         (out / 'runtime.sha256').unlink()
 
-    for src_rel, dst_rel in WEB_FILES:
-        src = ROOT / src_rel
-        if not src.is_file():
-            raise SystemExit(f'Missing source file: {src}')
-        dst = out / dst_rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+    emit_browser_files(out, WEB_FILES)
 
     (out / '_headers').write_text(COOP_COEP_HEADERS)
 

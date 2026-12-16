@@ -8,12 +8,12 @@ locally. Your files stay on your device.
 
 ## Take it for a spin
 
-With Python 3.10+, Node.js 20+ and an activated Emscripten SDK (tested
+With Python 3.10+, Node.js 22.18+, npm and an activated Emscripten SDK (tested
 with 6.0.5), run these commands from the repository root.
 
 ```sh
 python3 tools/lift/build_static_site.py --out dist
-node web/native_worker/playable_server.mjs --static dist 8768
+node web/native_worker/playable_server.mts --static dist 8768
 ```
 
 Open http://127.0.0.1:8768 in a recent desktop Chromium browser. Drop the
@@ -52,12 +52,12 @@ has Cross-Origin-Opener-Policy set to same-origin and
 Cross-Origin-Embedder-Policy set to require-corp.
 
 The local server includes /signal. For hosted room codes, run
-`node tools/net/signal_server.mjs --port 8769` on a separate Node host
+`node tools/net/signal_server.mts --port 8769` on a separate Node host
 and route same-origin /signal WebSocket upgrades to it through a TLS
 reverse proxy. A static upload alone supports manual pairing. Peers can
 learn network addresses and the signaling service may relay traffic.
 
-## Check the JavaScript contracts
+## Check the TypeScript contracts
 
 From the source root, run both checks with Node and npm installed.
 
@@ -67,8 +67,9 @@ npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.json && npx --yes 
 
 The first project checks the page, worker, audio worklet and rendering modules.
 The second adds Node declarations for the local HTTP and signaling servers.
-The static build copies JavaScript directly. TypeScript and the contracts in
-`types/` are only used during development and CI.
+The build uses TypeScript 5.8.3 to emit plain JavaScript into a temporary
+directory. It uses a local or cached compiler when available and otherwise
+downloads it with npx. The site has no runtime npm dependencies.
 
 ## Source and credits
 

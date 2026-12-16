@@ -19,15 +19,15 @@ def inventory():
     web = dict(WEB_FILES)
     if len(web) != len(WEB_FILES) or len(set(web.values())) != len(web):
         raise SystemExit('Duplicate browser source or destination in WEB_FILES')
-    expected = set(web) | {'web/native_worker/playable_server.mjs'}
+    expected = set(web) | {'web/native_worker/playable_server.mts'}
     delta = expected ^ {p for p in files if p.startswith('web/')}
     if delta:
         raise SystemExit(f'Browser export mismatch: {sorted(delta)}')
-    server = {'web/native_worker/playable_server.mjs', 'tools/net/signal_server.mjs'}
-    browser = {src for src in web if src.endswith('.mjs')}
+    server = {'web/native_worker/playable_server.mts', 'tools/net/signal_server.mts'}
+    browser = {src for src in web if src.endswith('.mts')}
     for config, modules in [('tsconfig.json', browser), ('tsconfig.server.json', server)]:
         roots = json.loads((ROOT / config).read_text())['files']
-        delta = modules ^ {p for p in roots if p.endswith('.mjs')}
+        delta = modules ^ {p for p in roots if p.endswith(('.mts', '.mjs'))}
         if delta:
             raise SystemExit(f'{config} module mismatch: {sorted(delta)}')
     native = {p for p in files if p.startswith('src/native/')}
@@ -53,7 +53,7 @@ def main():
     for folder in ('hd', 'recomp', 'net', 'native_worker'):
         pattern = 'playable*' if folder == 'native_worker' else '*'
         for path in (ROOT / 'web' / folder).rglob(pattern):
-            if path.suffix in ('.mjs', '.js', '.html') and path.name != 'playable_server.mjs':
+            if path.suffix in ('.mts', '.mjs', '.js', '.html') and path.name != 'playable_server.mts':
                 sources.add(path.relative_to(ROOT).as_posix())
     for name in sources:
         if PRIVATE.search((ROOT / name).read_bytes()):

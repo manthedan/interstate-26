@@ -30,6 +30,7 @@ interface GPUCanvasContext {
 }
 interface HTMLCanvasElement { getContext(id: 'webgpu'): GPUCanvasContext | null }
 interface GPUQueue {
+  copyExternalImageToTexture(source: object, destination: object, size: object): void
   writeBuffer(buffer: GPUBuffer, offset: number, data: BufferSource | SharedArrayBuffer, start?: number, size?: number): void
   writeTexture(destination: object, data: BufferSource, layout: object, size: object): void
   submit(commands: object[]): void
@@ -46,7 +47,7 @@ interface GPUCommandEncoder {
   finish(): object
 }
 interface GPUPass {
-  setBindGroup(index: number, group: object, offsets?: number[]): void
+  setBindGroup(index: number, group: object, offsets?: number[] | Uint32Array, start?: number, count?: number): void
   end(): void
 }
 interface GPUComputePassEncoder extends GPUPass {
@@ -72,7 +73,8 @@ interface GPUDevice {
   createBindGroup(options: object): object
   createBindGroupLayout(options: object): object
   createPipelineLayout(options: object): object
-  createShaderModule(options: { code: string; label?: string }): { getCompilationInfo(): Promise<{ messages: { type: string; message: string }[] }> }
+  createShaderModule(options: { code: string; label?: string }): { getCompilationInfo(): Promise<{ messages: { lineNum: number, type: string; message: string }[] }> }
+  createRenderPipelineAsync(options: object): Promise<GPURenderPipeline>
   createRenderPipeline(options: object): GPURenderPipeline
   createComputePipeline(options: object): GPUComputePipeline
   createCommandEncoder(options?: object): GPUCommandEncoder
@@ -106,7 +108,7 @@ interface RuntimeModule {
   HEAPU8: Uint8Array
   HEAPU32: Uint32Array
   HEAPF32: Float32Array
-  FS: { unlink(path: string): void; readFile(path: string): Uint8Array; mkdirTree(path: string): void; mkdir(path: string): void; writeFile(path: string, bytes: Uint8Array): void }
+  FS: { readdir(path: string): string[]; analyzePath(path: string): { exists: boolean }; lookupPath?(path: string): {node: {contents?: Uint8Array}}; unlink(path: string): void; readFile(path: string): Uint8Array; mkdirTree(path: string): void; mkdir(path: string): void; writeFile(path: string, bytes: Uint8Array, options?: { canOwn?: boolean }): void }
   onVfsEnsure(path: string): unknown
   onVfsDirty(path: string, deleted: boolean): void
   onPlayableMusic(cmd: number, track: number, volume: number): void

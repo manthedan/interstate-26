@@ -2,7 +2,7 @@
   "extends": "./tsconfig.json",
   "files": [
     "types/node-minimal.d.ts",
-    "web/native_worker/playable_server.mjs",
-    "tools/net/signal_server.mjs"
+    "web/native_worker/playable_server.mts",
+    "tools/net/signal_server.mts"
   ]
 }

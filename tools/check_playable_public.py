@@ -28,9 +28,9 @@ def audit(files):
                 or p.is_absolute() or '..' in p.parts or str(p) != name or '\\' in name
                 or '.git' in p.parts or FORBIDDEN.search(name)
                 or (name not in ('LICENSE', '.gitignore', 'third_party/libsmacker/COPYING')
-                    and name not in ('tsconfig.json', 'tsconfig.server.json')
+                    and name not in ('tsconfig.json', 'tsconfig.server.json', 'tsconfig.emit.json')
                     and not re.fullmatch(r'types/[a-z-]+\.d\.ts', name)
-                    and p.suffix not in ('.c', '.h', '.py', '.mjs', '.html', '.sh', '.md', '.txt', '.yml'))):
+                    and p.suffix not in ('.c', '.h', '.py', '.mjs', '.mts', '.html', '.sh', '.md', '.txt', '.yml'))):
             raise SystemExit(f'Forbidden path: {name}')
         if b'\0' in data or data.startswith((b'MZ', b'\x7fELF', b'SMK2', b'SMK4', b'ZFSF', b'\x89PNG')):
             raise SystemExit(f'Binary content: {name}')

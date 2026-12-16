@@ -1,14 +1,14 @@
+import { stripTypeScriptTypes } from 'node:module'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { sha256Hex, createRecompCache } from '../../web/native_worker/playable_recomp_cache.mjs'
+import { sha256Hex, createRecompCache } from '../../web/native_worker/playable_recomp_cache.mts'
 import { collectFilesFromList, createMusicTrackUrlMap, readDirectoryHandle,
-  readDataTransfer } from '../../web/native_worker/playable_intake.mjs'
+  readDataTransfer } from '../../web/native_worker/playable_intake.mts'
 
 const worker = new URL('../../web/native_worker/', import.meta.url)
-for (const name of ['playable_recomp_cache.mjs', 'playable_intake.mjs'])
-  execFileSync(process.execPath, ['--check', fileURLToPath(new URL(name, worker))])
+for (const name of ['playable_recomp_cache.mts', 'playable_intake.mts'])
+  execFileSync(process.execPath, ['--check', '--input-type=module'], { input: stripTypeScriptTypes(readFileSync(new URL(name, worker), 'utf8')) })
 
 const html = readFileSync(new URL('playable_drop.html', worker), 'utf8')
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1])

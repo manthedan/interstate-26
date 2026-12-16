@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createGamepadBridge } from '../../web/native_worker/playable_gamepad.mjs';
-import { createHdHudOverlay } from '../../web/hd/hd_hud.mjs';
+import { createGamepadBridge } from '../../web/native_worker/playable_gamepad.mts';
+import { createHdHudOverlay } from '../../web/hd/hd_hud.mts';
 
 function fixture(t) {
   const pad = {

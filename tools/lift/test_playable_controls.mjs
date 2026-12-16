@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createAutoReverse, createControlsController } from '../../web/native_worker/playable_controls.mjs';
+import { createAutoReverse, createControlsController } from '../../web/native_worker/playable_controls.mts';
 
 const storage = new Map();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {

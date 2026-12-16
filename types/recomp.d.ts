@@ -43,6 +43,8 @@ export interface Instruction {
   modrm: number | null
   cc: number | null
   wait?: boolean
+  branch?: number
+  fused?: boolean
   deadFlags?: boolean
   saveFp?: boolean
 }
@@ -63,5 +65,5 @@ export interface RecompCache {
   list(): Promise<Array<{ key: string; compilerVersion: string; moduleName: string; sha256: string; byteLength: number; createdAt: number }>>
   deleteByPrefix(version: string): Promise<void>
 }
-export type WasmWriter = import('../web/recomp/wasm_emit.mjs').Writer
-export type WasmModule = import('../web/recomp/wasm_emit.mjs').WasmModule
+export type WasmWriter = import('../web/recomp/wasm_emit.mts').Writer
+export type WasmModule = import('../web/recomp/wasm_emit.mts').WasmModule

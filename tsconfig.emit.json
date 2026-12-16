@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noEmitOnError": true,
+    "sourceMap": false,
+    "declaration": false,
+    "rootDir": "web",
+    "outDir": "dist"
+  }
+}

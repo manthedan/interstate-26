@@ -17,7 +17,7 @@ jobs:
           version: '6.0.5'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.18.0'
       - run: python3 -B tools/lift/check_playable_garden.py
       - run: npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.json
       - run: npx --yes --package=typescript@5.8.3 tsc --noEmit -p tsconfig.server.json

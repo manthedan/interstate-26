@@ -1,6 +1,6 @@
 // Use Node's bundled parser for lint only. Never evaluate player modules here.
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path/posix';
 const { parse } = createRequire(import.meta.url)('internal/deps/acorn/acorn/dist/acorn');
 const { web, sources, skip } = JSON.parse(readFileSync(0, 'utf8'));
@@ -9,14 +9,15 @@ const imports = new Map(Object.values(web).map(path => [path, new Set()]));
 let exclusions;
 
 for (const file of sources) {
-  const text = readFileSync(file, 'utf8');
+  const raw = readFileSync(file, 'utf8');
+  const text = file.endsWith('.mts') ? stripTypeScriptTypes(raw, { mode: 'strip' }) : raw;
   function fail(node, message) {
     throw Error(file + ':' + node.loc.start.line + ' ' + message);
   }
   function dependency(node, specifier) {
     if (!/^\.\.?\//.test(specifier)) fail(node, 'Use a relative browser import: ' + specifier);
     if (!web[file]) return;
-    const target = join(dirname(web[file]), specifier);
+    const target = join(dirname(web[file]), specifier.replace(/\.mts$/, '.mjs'));
     if (!shipped.has(target))
       fail(node, 'Missing browser module in WEB_FILES: ' + specifier);
     imports.get(web[file]).add(target);
@@ -34,7 +35,7 @@ for (const file of sources) {
         node.value === 0x004e4942;
       if (!bin && !color) fail(node, 'Discover guest addresses by layout');
     }
-    if (node.type === 'VariableDeclarator' && node.id.name === 'skip' && file.endsWith('/playable_intake.mjs'))
+    if (node.type === 'VariableDeclarator' && node.id.name === 'skip' && file.endsWith('/playable_intake.mts'))
       exclusions = node.init.arguments[0].elements.map(item => item.value).sort();
     if (node.type === 'ImportExpression' || node.type === 'ImportDeclaration' ||
         (node.type.startsWith('Export') && node.source)) {
@@ -42,7 +43,7 @@ for (const file of sources) {
       if (source.type === 'Literal') dependency(node, source.value);
       else if (source.type === 'TemplateLiteral' && !source.expressions.length)
         dependency(node, source.quasis[0].value.cooked);
-      else if (source.type !== 'TemplateLiteral' || !/^\.\.?\/(hd|net|recomp)\/\$\{name\}$/.test(
+      else if (source.type !== 'TemplateLiteral' || !/^\.\.?\/(hd|net|recomp)\/\$\{filename\}$/.test(
         text.slice(source.start + 1, source.end - 1)))
         fail(node, 'Use a relative browser import with a known target');
     }
@@ -84,4 +85,4 @@ for (const entry of imports.keys())
   if (!reachable.has(entry)) throw Error('Unreachable WEB_FILES entry: ' + entry);
 
 if (skip && JSON.stringify(skip) !== JSON.stringify(exclusions))
-  throw Error('Asset exclusion drift between playable_build.py and playable_intake.mjs');
+  throw Error('Asset exclusion drift between playable_build.py and playable_intake.mts');

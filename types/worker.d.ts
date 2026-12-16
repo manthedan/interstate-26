@@ -96,15 +96,15 @@ export interface GameWorker extends Pick<Worker, 'terminate' | 'onerror'> {
   onmessage(event: MessageEvent<WorkerMessage>): void
   postMessage(data: PageMessage): void
 }
-export type AudioProducer = ReturnType<typeof import('../web/native_worker/playable_audio.mjs').createAudioProducer>
+export type AudioProducer = ReturnType<typeof import('../web/native_worker/playable_audio.mts').createAudioProducer>
 export interface OverlayStore {
   loadAll(): Promise<{ files: Map<string, Uint8Array>; tombstones: Set<string> }>
   putFile(path: string, bytes: Uint8Array): Promise<void>
   deleteFile(path: string): Promise<void>
   clearAll(): Promise<void>
 }
-export type Controls = ReturnType<typeof import('../web/native_worker/playable_controls.mjs').createControlsController>
-type MusicPlayer = ReturnType<typeof import('../web/native_worker/playable_music.mjs').createMusicPlayer>
+export type Controls = ReturnType<typeof import('../web/native_worker/playable_controls.mts').createControlsController>
+type MusicPlayer = ReturnType<typeof import('../web/native_worker/playable_music.mts').createMusicPlayer>
 export interface PlayableState {
   ready: boolean
   error: string | null

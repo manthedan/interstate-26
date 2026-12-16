@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createNetSceneSmoother } from '../../web/hd/hd_net_smooth.mjs';
-import { createSceneInterpolator } from '../../web/hd/hd_scene_extract.mjs';
+import { createNetSceneSmoother } from '../../web/hd/hd_net_smooth.mts';
+import { createSceneInterpolator } from '../../web/hd/hd_scene_extract.mts';
 
 const wheels = [[-1,-2],[1,-2],[-1,2],[1,2]];
 function transform(x,angle = 0,z = 0) {

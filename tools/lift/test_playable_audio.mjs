@@ -1,7 +1,7 @@
 // node tools/lift/test_playable_audio.mjs
 import assert from 'node:assert/strict';
 import { createAudioOutput, createAudioProducer, createAudioPump, createAudioRing }
-  from '../../web/native_worker/playable_audio.mjs';
+  from '../../web/native_worker/playable_audio.mts';
 
 let Processor;
 globalThis.AudioWorkletProcessor = class {};
@@ -9,7 +9,7 @@ globalThis.registerProcessor = (name, cls) => {
   assert.equal(name, 'i76-playable-audio');
   Processor = cls;
 };
-await import('../../web/native_worker/playable_audio_worklet.mjs');
+await import('../../web/native_worker/playable_audio_worklet.mts');
 
 function setup(capacity) {
   const sab = createAudioRing(capacity);

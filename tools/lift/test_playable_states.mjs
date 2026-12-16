@@ -1,9 +1,9 @@
 // Run with node tools/lift/test_playable_states.mjs. No game data or DOM.
 import assert from 'node:assert/strict';
-import { nextSession, nextEscape, inputMode, isPaused } from '../../web/native_worker/playable_session.mjs';
-import { createHdController, guestSurface, nextRenderer, presentation } from '../../web/native_worker/playable_hd_bridge.mjs';
-import { gearStep, nextBinding } from '../../web/native_worker/playable_controls.mjs';
-import { audioStep, nextOutput, createAudioOutput, createAudioRing } from '../../web/native_worker/playable_audio.mjs';
+import { nextSession, nextEscape, inputMode, isPaused } from '../../web/native_worker/playable_session.mts';
+import { createHdController, guestSurface, nextRenderer, presentation } from '../../web/native_worker/playable_hd_bridge.mts';
+import { gearStep, nextBinding } from '../../web/native_worker/playable_controls.mts';
+import { audioStep, nextOutput, createAudioOutput, createAudioRing } from '../../web/native_worker/playable_audio.mts';
 
 // Explore every reachable pair including self-loops. Unlisted events are
 // ignored. The progress word supplies awaited completions (or cancels);
@@ -201,7 +201,7 @@ assert.deepEqual([nodes, output.getState().state], [0, 'closed']);
 const messages = [];
 globalThis.self = { postMessage: message => messages.push(message.kind) };
 globalThis.crossOriginIsolated = true;
-await import('../../web/native_worker/playable_worker.mjs');
+await import('../../web/native_worker/playable_worker.mts');
 const start = () => self.onmessage({ data: { kind: 'start-local', inputSab: new SharedArrayBuffer(4) } });
 await Promise.all([start(), start()]);
 await start();

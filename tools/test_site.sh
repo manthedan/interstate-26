@@ -20,7 +20,8 @@ for (const name of readdirSync(hd)) {
   if (name.endsWith('.mjs')) await import(pathToFileURL(resolve(hd, name)));
 }
 JS
-for file in **/*.mjs; do node --check "$file"; done
+shopt -s nullglob
+for file in **/*.mjs "$site"/**/*.mjs; do node --check "$file"; done
 for test in tools/{lift,net}/test_*.mjs; do
   node "$test" "$site/playable_runtime.mjs"
 done
