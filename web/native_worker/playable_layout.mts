@@ -46,6 +46,8 @@ style.textContent = `
   #hd-screen { object-fit:cover }
   #hd-hud { cursor:crosshair }
   #hd-movie { object-fit:contain; background:black; pointer-events:none }
+  #btn-restart { position:absolute; inset:0; margin:auto; width:max-content; height:max-content;
+    padding:12px 24px; font-size:16px; font-weight:600; color:var(--amber) }
   #drive-toast { position:fixed; z-index:960; top:10px; left:50%; transform:translateX(-50%);
     background:var(--ink); color:var(--amber); border:1px solid var(--amber); border-radius:4px;
     font-weight:bold; padding:6px 14px; pointer-events:none }

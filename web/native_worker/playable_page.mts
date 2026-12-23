@@ -1072,6 +1072,18 @@ function endSession() {
   hdController.destroy();
   netUi?.destroy?.();
   netBridge?.disconnect?.();
+  // Reloading is the only way to run the game again. The button is inside the
+  // stage so that fullscreen shows it. It takes no focus, because a held fire
+  // key would press it.
+  const restart = document.createElement('button');
+  restart.id = 'btn-restart';
+  restart.textContent = 'Start Again';
+  restart.onclick = async () => {
+    restart.disabled = true;
+    await idbQueue;
+    location.reload();
+  };
+  stageEl.append(restart);
 }
 worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
   if (session === 'shutdown') return;
@@ -1184,7 +1196,7 @@ worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
   } else if (data.kind === 'done') {
     endSession();
     window.playableState.done = data;
-    statusEl.textContent = `Exited (code ${data.code})`;
+    statusEl.textContent = data.code ? `The game stopped (code ${data.code}).` : 'The game has closed.';
     if (data.error) appendLog(data.error);
   } else if (data.kind === 'error') {
     endSession();
