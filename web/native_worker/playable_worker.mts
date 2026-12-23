@@ -126,9 +126,15 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
 
   let snapshot = { files: new Map(), tombstones: new Set<string>() };
   try {
-    snapshot = await overlayStore.loadAll();
+    // Opening the database can fail once while the browser is still busy.
+    snapshot = await overlayStore.loadAll().catch(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return overlayStore.loadAll();
+    });
   } catch (e) {
-    port.postMessage({ kind: 'stderr', text: `IDB load warning: ${e}` });
+    // The page must stop persisting this session. The guest is about to boot
+    // without the player's saves and would write fresh files over them.
+    port.postMessage({ kind: 'saves-unavailable', reason: String(e) });
   }
   const tombstones: string[] = [];
   hydrateToEmscriptenFS(mod.FS, '/overlay', snapshot, (rel) => tombstones.push(rel));
@@ -145,7 +151,7 @@ async function runInitializedModule({ mod, ctrl, evBuf, netRxSab, audioProducer,
         port.postMessage({ kind: 'vfs-dirty', path: relPath, deleted: false, bytes }, [bytes.buffer]);
       }
     } catch (e) {
-      port.postMessage({ kind: 'stderr', text: `VFS dirty sync error (${relPath}): ${e}` });
+      port.postMessage({ kind: 'stderr', text: `Save failed (${relPath}): ${e}` });
     }
   };
 
@@ -562,7 +568,7 @@ async function startLocalRecompMode(data: Extract<PageMessage, {kind: 'start-loc
     importHdModule('hd_scene_extract.mjs'), importRecompModule('x86_decode.mjs'),
   ]);
   const compileExe = (bytes: Uint8Array, pe: Discovery) => compileHdGuest(bytes, pe, compilePe32ToWasm, decodeX86);
-  const exeVersion = COMPILER_VERSION + '-raster-v1';
+  const exeVersion = COMPILER_VERSION + '-raster-v2';
   const exeRes = await compileOrLoadCached(
     cache, discoverPe32, compileExe, exeVersion,
     pkg.exeName, exeBytes, progress, 0.10, 0.35

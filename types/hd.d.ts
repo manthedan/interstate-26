@@ -412,6 +412,7 @@ export interface RenderOptions {
 export type HdPack = ReturnType<typeof import('../web/hd/hd_pack_loader.mts').createRemasterPack>
 export interface HdRenderer {
   readonly backend: string
+  readonly lost: Promise<string>
   validateStyle(scene: HdScene, now: number, options: RenderOptions): Promise<void>
   setCameraMode(mode: string): void
   setWorld(world: RoadWorld | null): void

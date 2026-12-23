@@ -57,14 +57,14 @@ export function canHideSoftwareFrame(hd: ControllerState) {
     hd.hudStyle !== 'classic' && !hd.mapOpen && !hd.mapPending && !hd.error;
 }
 
-export function nextRenderer(phase: string, event: 'init'|'destroy'|'ready'|'fail') {
+export function nextRenderer(phase: string, event: 'init'|'destroy'|'ready'|'fail'|'lose') {
   if (event === 'destroy') return 'destroyed';
   switch (phase) {
     case 'idle': return event === 'init' ? 'initializing' : phase;
     case 'initializing':
       if (event === 'fail') return 'error';
       return event === 'ready' ? 'ready' : phase;
-    case 'ready':
+    case 'ready': return event === 'lose' ? 'idle' : phase;
     case 'error':
     case 'destroyed': return phase;
     default: throw new Error('Unknown renderer phase ' + phase);
@@ -127,6 +127,8 @@ export function createHdController({
   let draggingSplit = false;
   let phase = 'idle', initialization: Promise<boolean> | undefined;
   let screen = 'classic';
+  let renderErrors = 0;
+  let losses: number[] = [], recovering = false;
   const destroyed = () => phase === 'destroyed';
 
   let archive: I76Archive | null = null;
@@ -326,6 +328,7 @@ export function createHdController({
             return false;
           }
           renderer = created;
+          created.lost.then(reason => dropRenderer(created, reason));
           renderer.setCameraMode?.(state.cameraMode);
           renderer!.setAssets(archive!, pack!);
           if (currentWorld) renderer.setWorld(currentWorld);
@@ -352,6 +355,52 @@ export function createHdController({
       }
     })();
     return initialization;
+  }
+
+  // The GPU process can crash or the driver can reset at any time. Every
+  // object made from the old device is dead, so rebuild instead of drawing
+  // into nothing. Classic shows meanwhile because the phase is not ready.
+  function dropRenderer(dead: HdRenderer, reason: string) {
+    if (destroyed() || renderer !== dead) return;
+    renderer = null;
+    phase = nextRenderer(phase, 'lose');
+    try { dead.destroy(); } catch {}
+    onLog(`HD graphics lost: ${reason}`);
+    renderErrors = 0;
+    state.backend = state.stats = null;
+    // The replacement has not compiled any optional style yet.
+    styleRequest++;
+    validating = false;
+    validStyle = 'cinema';
+    present();
+    onStateChange({ ...state });
+    if (viewMode !== 'classic') recover();
+  }
+
+  async function recover() {
+    const id = modeRequest, now = performance.now();
+    losses = losses.filter(t => now - t < 60000);
+    losses.push(now);
+    recovering = true;
+    onNotice('Graphics reset. Restoring HD…');
+    // The browser may need a moment before it offers a new GPU process.
+    // Stop after repeated losses, which usually means HD itself causes them.
+    for (const delay of losses.length > 3 ? [] : [0, 500, 2000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const ok = await ensureInitialized();
+      // A newer view change or another loss owns the outcome now.
+      if (destroyed() || id !== modeRequest || losses.at(-1) !== now) return;
+      if (!ok) continue;
+      recovering = false;
+      return onNotice('');
+    }
+    modeRequest++;
+    recovering = false;
+    viewMode = 'classic';
+    syncButtons();
+    present();
+    onNotice('HD stopped after a graphics reset. Restored Classic. Try again.');
+    onStateChange({ ...state });
   }
 
   async function readUrlCached(url: string, cacheKey?: string) {
@@ -565,7 +614,15 @@ export function createHdController({
       }).finally(() => { if (id === styleRequest) validating = false; });
       return;
     }
-    renderer!.render(sampled, now, options);
+    try {
+      renderer!.render(sampled, now, options);
+      renderErrors = 0;
+    } catch (err) {
+      // A dead device can keep throwing without reporting a loss. One bad
+      // frame is not worth a rebuild, but a run of them is a black screen.
+      if (++renderErrors < 10) throw err;
+      return dropRenderer(renderer!, String(err));
+    }
     const hdStats = renderer!.getStats();
     hud!.render({
       width: hdStats.width,
@@ -593,6 +650,10 @@ export function createHdController({
       renderStyle = state.renderStyle = validStyle;
     }
     const id = ++modeRequest;
+    if (recovering) {
+      recovering = false;
+      onNotice('');
+    }
     viewMode = nextMode;
     draggingSplit = false;
     syncButtons();

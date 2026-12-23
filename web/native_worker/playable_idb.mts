@@ -1,5 +1,5 @@
 type OverlayRecord = { key: string, profile: string, path: string, bytes: Uint8Array | null }
-import type { OverlayStore } from '../../types/worker';
+import type { OverlaySnapshot, OverlayStore } from '../../types/worker';
 // One record per Windows path. A null payload is a tombstone, so replacing a
 // file and clearing its tombstone are always one atomic IndexedDB operation.
 function relative(path: string) {
@@ -43,8 +43,14 @@ function indexedBackend(idb: IDBFactory, name: string, profile: string) {
     return new Promise<T>((resolve, reject) => {
       const tx = db.transaction('entries', mode)
       tx.onabort = () => reject(tx.error ?? new Error('Overlay transaction aborted'))
-      const request = run(tx.objectStore('entries'))
-      tx.oncomplete = () => resolve(request.result)
+      try {
+        const request = run(tx.objectStore('entries'))
+        tx.oncomplete = () => resolve(request.result)
+      } catch (error) {
+        // Requests queued before the throw would otherwise still commit.
+        reject(error)
+        tx.abort()
+      }
     })
   }
 
@@ -62,6 +68,13 @@ function indexedBackend(idb: IDBFactory, name: string, profile: string) {
       }
       return request
     }),
+    // One transaction, so a failed restore leaves every old record in place.
+    // Arrays sort after strings, which bounds the range to this profile.
+    replace: (records: OverlayRecord[]) => transaction('readwrite', store => {
+      const request = store.delete(IDBKeyRange.bound([profile], [profile, []]))
+      for (const record of records) store.put(record)
+      return request
+    }),
   }
 }
 
@@ -74,6 +87,10 @@ function memoryBackend(map: Map<string, Map<string, OverlayRecord>>, name: strin
     list: () => entries.values(),
     put: (record: OverlayRecord) => entries.set(record.key, record),
     clear: () => entries.clear(),
+    replace: (records: OverlayRecord[]) => {
+      entries.clear()
+      for (const record of records) entries.set(record.key, record)
+    },
   }
 }
 
@@ -85,9 +102,12 @@ export function createOverlayStore({
     ? memoryBackend(idb, dbName, profile)
     : indexedBackend(idb, dbName, profile)
 
-  async function put(path: string, bytes: Uint8Array | null) {
+  function record(path: string, bytes: Uint8Array | null): OverlayRecord {
     path = relative(path)
-    await backend.put({ profile, key: fold(path), path, bytes })
+    return { profile, key: fold(path), path, bytes: bytes && new Uint8Array(bytes) }
+  }
+  async function put(path: string, bytes: Uint8Array | null) {
+    await backend.put(record(path, bytes))
   }
 
   return {
@@ -102,18 +122,67 @@ export function createOverlayStore({
     },
     async putFile(path, bytes) {
       if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected Uint8Array')
-      await put(path, new Uint8Array(bytes))
+      await put(path, bytes)
     },
     async deleteFile(path) { await put(path, null) },
     async clearAll() { await backend.clear() },
+    async replaceAll({ files, tombstones }) {
+      await backend.replace([
+        ...Array.from(files, ([path, bytes]) => record(path, bytes)),
+        ...Array.from(tombstones, path => record(path, null)),
+      ])
+    },
   }
+}
+
+const BACKUP_FORMAT = 'interstate-26-saves'
+const GAME_NAMES: Record<string, string> = { nitro: 'Nitro Pack', base: "Interstate '76" }
+
+function toBase64(bytes: Uint8Array) {
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
+}
+
+export function encodeBackup(game: string, { files, tombstones }: OverlaySnapshot, createdAt = new Date().toISOString()) {
+  return JSON.stringify({
+    format: BACKUP_FORMAT, version: 1, game, createdAt,
+    files: Array.from(files, ([path, bytes]) => ({ path, data: toBase64(bytes) })),
+    deleted: [...tombstones],
+  }, null, 1)
+}
+
+// Reject the whole file before anything is replaced. A partial restore would
+// mix two sets of saves.
+export function decodeBackup(text: string, game: string): OverlaySnapshot & { createdAt: string } {
+  let data
+  try { data = JSON.parse(text) } catch {}
+  if (data?.format !== BACKUP_FORMAT) throw new Error("This is not an Interstate '26 save backup.")
+  if (data.version !== 1) throw new Error('This backup comes from a newer version of the game.')
+  if (data.game !== game) throw new Error(`This backup is for ${GAME_NAMES[data.game] ?? 'another game'}.`)
+  const files = new Map<string, Uint8Array>(), tombstones = new Set<string>(), seen = new Set<string>()
+  function claim(path: unknown) {
+    const clean = relative(path as string)
+    if (seen.has(fold(clean))) throw new Error('Duplicate path')
+    seen.add(fold(clean))
+    return clean
+  }
+  try {
+    for (const file of data.files)
+      files.set(claim(file.path), Uint8Array.from(atob(file.data), c => c.charCodeAt(0)))
+    for (const path of data.deleted) tombstones.add(claim(path))
+  } catch {
+    throw new Error('This backup is damaged.')
+  }
+  if (!files.size) throw new Error('This backup has no saves in it.')
+  return { files, tombstones, createdAt: String(data.createdAt ?? '') }
 }
 
 function overlayPath(root: string, path: string) {
   return root.replace(/\/+$/, '') + '/' + relative(path)
 }
 
-export function hydrateToEmscriptenFS(fs: RuntimeModule['FS'], overlayRoot: string, snapshot: Awaited<ReturnType<OverlayStore['loadAll']>>, addTombstoneFn: (path: string) => void) {
+export function hydrateToEmscriptenFS(fs: RuntimeModule['FS'], overlayRoot: string, snapshot: OverlaySnapshot, addTombstoneFn: (path: string) => void) {
   for (const [path, bytes] of snapshot.files) {
     const full = overlayPath(overlayRoot, path)
     fs.mkdirTree(full.slice(0, full.lastIndexOf('/')) || '/')

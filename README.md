@@ -38,6 +38,9 @@ If you already have the unpacked CI site artifact in dist, skip the build.
   in `textures/*.png` or `*.webp`, and movies in `movies/*.webm` or `*.mp4`.
   Match the original asset name before the extension. Both fleet modes honor
   your overrides. Other cutscenes play from your original Smacker files.
+- Saves stay in this browser, separate for each game. **Back Up Saves**
+  downloads them as one file and **Restore Saves** replaces them from it.
+  Clearing the browser's site data deletes your saves, so keep a backup.
 - Play over a WebRTC peer mesh with remote motion smoothing. Direct P2P
   lets you exchange offers and answers manually. Room codes use signaling.
 

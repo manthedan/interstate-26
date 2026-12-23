@@ -16,7 +16,8 @@ assert.equal(new Set(ids).size, ids.length)
 for (const id of [
   'drop-overlay', 'drop-zone', 'btn-pick-folder', 'input-folder', 'btn-resume-folder',
   'game-picker', 'recomp-progress', 'recomp-bar', 'recomp-stage', 'toolbar', 'btn-audio',
-  'vol', 'btn-pause', 'btn-fullscreen', 'btn-reset-saves', 'status', 'stage', 'screen',
+  'vol', 'btn-pause', 'btn-fullscreen', 'btn-reset-saves',
+  'btn-export-saves', 'btn-import-saves', 'input-import-saves', 'status', 'stage', 'screen',
   'hud', 'perf', 'audio-stats', 'log', 'btn-change-game', 'btn-clear-cache',
 ]) assert.ok(ids.includes(id), 'missing #' + id)
 assert.ok(html.includes('<script type="module" src="./playable_page.mjs"></script>'))

@@ -4,7 +4,7 @@ import './playable_layout.mts';
 import { createMusicTrackUrlMap } from './playable_intake.mts';
 import { createPlayableDisplay } from './playable_display.mts';
 import { createAudioRing, createAudioOutput } from './playable_audio.mts';
-import { createOverlayStore } from './playable_idb.mts';
+import { createOverlayStore, decodeBackup, encodeBackup } from './playable_idb.mts';
 import { createMusicPlayer } from './playable_music.mts';
 import { canHideSoftwareFrame, createHdController } from './playable_hd_bridge.mts';
 import { createGamepadBridge } from './playable_gamepad.mts';
@@ -126,7 +126,7 @@ document.title = profile === 'base' ? "Interstate '76" : "Interstate '76 — Nit
 
 // Both playable shells supply the same controls.
 function element(id: 'screen'|'hd-screen'|'hd-hud'): HTMLCanvasElement;
-function element(id: 'vol'|'input-hd-pack'): HTMLInputElement;
+function element(id: 'vol'|'input-hd-pack'|'input-import-saves'): HTMLInputElement;
 function element(id: 'hd-movie'): HTMLVideoElement;
 function element(id: 'hd-style-select'): HTMLSelectElement;
 function element(id: `btn-${string}`): HTMLButtonElement;
@@ -158,6 +158,9 @@ const btnMenuEsc = element('btn-menu-esc');
 const btnPause = element('btn-pause');
 const btnFull = element('btn-fullscreen');
 const btnReset = element('btn-reset-saves');
+const btnExport = element('btn-export-saves');
+const btnImport = element('btn-import-saves');
+const inputImport = element('input-import-saves');
 const hudKeysEl = element('hud-keys');
 
 const display = createPlayableDisplay(canvas);
@@ -166,7 +169,10 @@ const evBuf = new Int32Array(inputSab, 64);
 const audioOut = createAudioOutput(audioSab, new URL('./playable_audio_worklet.mjs', import.meta.url).href);
 const overlayStore = createOverlayStore({ profile });
 let idbQueue = Promise.resolve();
-let resettingSaves = false;
+let replacingSaves = false;
+// Set when the worker booted without the stored saves. Nothing this session
+// writes may reach IndexedDB, or it would replace saves the player still has.
+let savesLocked = false;
 let deadline = 0, pacingTimer = 0;
 const simFrameTimes: number[] = [];
 function recordSimFrame(nowWall: number) {
@@ -229,6 +235,7 @@ window.playableState = {
   profile, mode: dropShell ? 'local-recomp' : 'server',
   simStepMs: 0, simFps: 0, fastSimActive: false, ready: false, frames: 0, lastFrameSeq: 0, recomp: null, hd: null,
   audio: null, media: null, music: musicPlayer.getState(), net: null, anet: null, error: null, done: null,
+  saves: { locked: false, persisted: null },
 };
 
 function appendLog(msg: string) {
@@ -238,17 +245,22 @@ function appendLog(msg: string) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+function idleStatus() {
+  if (isPaused(session)) return 'Paused';
+  return savesLocked ? 'Saves unavailable. This session will not be saved. Reload to try again.' : '';
+}
+
 function saveSetting(key: string, value: unknown) {
   try {
     localStorage.setItem(key, String(value));
-    statusEl.textContent = isPaused(session) ? 'Paused' : '';
+    statusEl.textContent = idleStatus();
   } catch {
     statusEl.textContent = 'Storage unavailable. Setting applies to this session only.';
   }
 }
 const hdController = createHdController({
   saveSetting,
-  onNotice: message => { statusEl.textContent = message; },
+  onNotice: message => { statusEl.textContent = message || idleStatus(); },
   stageEl,
   classicCanvas: canvas,
   hdCanvas,
@@ -280,7 +292,10 @@ settings.addEventListener('beforetoggle', event => {
   if ('newState' in event && event.newState === 'open') {
     settings.prepend(statusEl);
     releaseAllInputs();
-  } else element('player').append(statusEl);
+  } else {
+    disarm?.();
+    element('player').append(statusEl);
+  }
 });
 // Native popovers allow Tab to leave. Close when focus moves back to play.
 for (const surface of [canvas, stageEl]) surface?.addEventListener('focus', () => {
@@ -894,8 +909,7 @@ btnPause.onclick = () => {
   hdController.setPaused(paused);
   btnPause.textContent = paused ? 'Resume' : 'Pause';
   btnPause.setAttribute('aria-pressed', String(paused));
-  if (paused) statusEl.textContent = 'Paused';
-  else if (statusEl.textContent === 'Paused') statusEl.textContent = '';
+  if (paused || statusEl.textContent === 'Paused') statusEl.textContent = idleStatus();
   if (paused) {
     releaseAllInputs();
     clearTimeout(pacingTimer);
@@ -927,23 +941,125 @@ btnFull.onclick = async () => {
     btnFull.textContent = 'Fullscreen';
   }
 };
-btnReset.onclick = async () => {
-  if (resettingSaves) return;
-  resettingSaves = true;
+const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);
+
+// Replacing saves cannot be undone, so it takes a second, separate click.
+// A double click keeps moving lastClick and never confirms. Key repeat is
+// dropped, because its first repeat can come later than any double click.
+let disarm: (() => void) | null = null;
+let armedButton: HTMLButtonElement | null = null;
+let lastClick = 0;
+for (const button of [btnReset, btnImport]) {
+  button.addEventListener('keydown', e => { if (e.repeat && e.key !== 'Tab') e.preventDefault(); });
+}
+function confirmed(button: HTMLButtonElement, label: string, prompt: string) {
+  const now = performance.now(), separate = now - lastClick > 500;
+  lastClick = now;
+  if (armedButton === button) {
+    if (separate) disarm?.();
+    return separate;
+  }
+  disarm?.();
+  const original = button.textContent;
+  const timer = setTimeout(() => disarm?.(), 10000);
+  armedButton = button;
+  button.textContent = label;
+  statusEl.textContent = prompt;
+  disarm = () => {
+    clearTimeout(timer);
+    disarm = armedButton = null;
+    button.textContent = original;
+    if (statusEl.textContent === prompt) statusEl.textContent = idleStatus();
+  };
+  return false;
+}
+
+async function replaceSaves(button: HTMLButtonElement, busy: string, failure: string, run: () => Promise<void>) {
+  const original = button.textContent;
+  replacingSaves = true;
   statusEl.textContent = '';
-  btnReset.textContent = 'Resetting…';
+  button.textContent = busy;
   try {
-    const reset = idbQueue.then(() => overlayStore.clearAll());
+    const replaced = idbQueue.then(run);
     // Hold new dirty snapshots until the outcome is known. Replay them
-    // on failure and discard them only when the reset committed.
-    idbQueue = reset.catch(() => { resettingSaves = false; });
-    await reset;
+    // on failure and discard them only when the replacement committed.
+    idbQueue = replaced.catch(() => { replacingSaves = false; });
+    await replaced;
     location.reload();
   } catch (err) {
-    btnReset.textContent = 'Reset Saves';
-    statusEl.textContent = 'Reset failed: ' + (err instanceof Error ? err.message : String(err));
+    button.textContent = original;
+    statusEl.textContent = failure + errorText(err);
+  }
+}
+
+btnReset.onclick = () => {
+  if (replacingSaves || !confirmed(btnReset, 'Erase All Saves?',
+    'This erases every save for this game in this browser. Click again to erase.')) return;
+  replaceSaves(btnReset, 'Resetting…', 'Reset failed: ', () => overlayStore.clearAll());
+};
+
+btnExport.onclick = async () => {
+  if (btnExport.getAttribute('aria-busy') === 'true') return;
+  disarm?.();
+  btnExport.setAttribute('aria-busy', 'true');
+  try {
+    await idbQueue;
+    const snapshot = await overlayStore.loadAll();
+    if (!snapshot.files.size) throw Error('There are no saves yet.');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([encodeBackup(profile, snapshot)], { type: 'application/json' }));
+    link.download = `interstate-26-${profile}-saves-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    statusEl.textContent = 'Backup downloaded: ' + link.download;
+  } catch (err) {
+    statusEl.textContent = 'Backup failed: ' + errorText(err);
+  } finally {
+    btnExport.removeAttribute('aria-busy');
   }
 };
+
+let restore: ReturnType<typeof decodeBackup> | null = null;
+let restoreChoice = 0;
+btnImport.onclick = () => {
+  if (replacingSaves) return;
+  if (armedButton !== btnImport || !restore) return inputImport.click();
+  if (!confirmed(btnImport, '', '')) return;
+  const snapshot = restore;
+  replaceSaves(btnImport, 'Restoring…', 'Restore failed: ', () => overlayStore.replaceAll(snapshot));
+};
+inputImport.onchange = async () => {
+  const file = inputImport.files?.[0];
+  inputImport.value = '';
+  if (!file || replacingSaves) return;
+  disarm?.();
+  restore = null;
+  // A slow read must not replace the backup named in a newer prompt.
+  const choice = ++restoreChoice;
+  const stale = () => choice !== restoreChoice || replacingSaves;
+  try {
+    if (file.size > 64 * 1024 * 1024) throw Error('This file is too large to be a save backup.');
+    const text = await file.text();
+    if (stale()) return;
+    restore = decodeBackup(text, profile);
+    const made = new Date(restore.createdAt);
+    const when = Number.isNaN(made.getTime()) ? 'this backup' : 'the backup from ' + made.toLocaleString();
+    confirmed(btnImport, 'Replace Saves?', `This replaces your current saves with ${when}. Click again to replace.`);
+  } catch (err) {
+    if (stale()) return;
+    restore = null;
+    statusEl.textContent = 'Restore failed: ' + errorText(err);
+  }
+};
+
+// Without this, the browser may evict saves when the disk runs low. Ask once
+// there is something to keep, since some browsers show a prompt.
+let persistence: Promise<void> | undefined;
+async function keepStorage() {
+  let persisted = null;
+  try { persisted = await navigator.storage.persisted() || await navigator.storage.persist(); } catch {}
+  window.playableState.saves = { locked: savesLocked, persisted };
+}
 
 function endSession() {
   session = nextSession(session, 'end');
@@ -969,15 +1085,21 @@ worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
     session = nextSession(session, 'ready');
     window.playableState.ready = true;
     window.playableState.recomp = data.recomp || null;
-    statusEl.textContent = '';
+    statusEl.textContent = idleStatus();
     dropShell?.ready();
     if (selectedPkg) hdController.populateFromLocalPackage(selectedPkg);
     else hdController.populateFromServerMeta(pageMeta);
+  } else if (data.kind === 'saves-unavailable') {
+    savesLocked = true;
+    window.playableState.saves = { locked: true, persisted: null };
+    appendLog(`Your saves could not be loaded (${data.reason}). They have not been changed. Nothing from this session will be saved. Reload to try again.`);
   } else if (data.kind === 'vfs-dirty') {
+    if (savesLocked) return;
     const { path, deleted, bytes } = data;
-    const gated = resettingSaves;
+    const gated = replacingSaves;
     idbQueue = idbQueue
-      .then(() => gated && resettingSaves ? undefined : (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .then(() => gated && replacingSaves ? undefined : (deleted ? overlayStore.deleteFile(path) : overlayStore.putFile(path, bytes)))
+      .then(() => { persistence ??= keepStorage(); })
       .catch((err: unknown) => appendLog(`IDB save error (${path}): ${err}`));
   } else if (data.kind === 'music') {
     if (data.cmd === 1) musicPlayer.play(data.track);

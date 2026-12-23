@@ -87,6 +87,7 @@ export type WorkerMessage = FrameMessage
   | { kind: 'stdout' | 'stderr'; text: string }
   | { kind: 'ready'; recomp: RecompInfo | null }
   | { kind: 'error'; message: string }
+  | { kind: 'saves-unavailable'; reason: string }
   | { kind: 'done'; code: number; error: string | null }
   | { kind: 'vfs-dirty'; path: string; deleted: true; bytes: null }
   | { kind: 'vfs-dirty'; path: string; deleted: false; bytes: Uint8Array }
@@ -97,11 +98,13 @@ export interface GameWorker extends Pick<Worker, 'terminate' | 'onerror'> {
   postMessage(data: PageMessage): void
 }
 export type AudioProducer = ReturnType<typeof import('../web/native_worker/playable_audio.mts').createAudioProducer>
+export interface OverlaySnapshot { files: Map<string, Uint8Array>; tombstones: Set<string> }
 export interface OverlayStore {
-  loadAll(): Promise<{ files: Map<string, Uint8Array>; tombstones: Set<string> }>
+  loadAll(): Promise<OverlaySnapshot>
   putFile(path: string, bytes: Uint8Array): Promise<void>
   deleteFile(path: string): Promise<void>
   clearAll(): Promise<void>
+  replaceAll(snapshot: OverlaySnapshot): Promise<void>
 }
 export type Controls = ReturnType<typeof import('../web/native_worker/playable_controls.mts').createControlsController>
 type MusicPlayer = ReturnType<typeof import('../web/native_worker/playable_music.mts').createMusicPlayer>
@@ -125,6 +128,7 @@ export interface PlayableState {
   anet?: FrameMessage['anet']
   music?: ReturnType<MusicPlayer['getState']>
   done?: WorkerMessage | null
+  saves?: { locked: boolean; persisted: boolean | null }
 }
 export interface WorkerContext {
   mod: RuntimeModule

@@ -50,7 +50,7 @@ explore('Escape', nextEscape, 'idle', {
 explore('renderer', nextRenderer, 'idle', {
   idle: { init: 'initializing', destroy: 'destroyed' },
   initializing: { ready: 'ready', fail: 'error', destroy: 'destroyed' },
-  ready: { destroy: 'destroyed' }, error: { destroy: 'destroyed' }, destroyed: {},
+  ready: { lose: 'idle', destroy: 'destroyed' }, error: { destroy: 'destroyed' }, destroyed: {},
 }, ['init', 'ready'], ['ready', 'error', 'destroyed']);
 
 explore('audio output', (tag, event) => nextOutput({ tag }, event).tag, 'locked', {

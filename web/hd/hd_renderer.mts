@@ -26,7 +26,7 @@ interface Group extends DrawGroup {
   kind: number, casts: boolean | 2, dirty: boolean, images: Texture[], indexCount: number, texture: TextureSet,
   items: {source: Source, start: number, unit: number}[]
 }
-type Backend = ReturnType<typeof webgl> | Awaited<ReturnType<typeof webgpu>>;
+type Backend = Awaited<ReturnType<typeof webgl>> | Awaited<ReturnType<typeof webgpu>>;
 
 import { buildDrivableExclusionZones, buildDrivableMesh, buildRoadRibbons, createRoadSurfaceQuery,
   isDrivableSurface, surfaceLift as roadLift } from './hd_road_surface.mts';
@@ -507,9 +507,17 @@ function glsl(src: string) {
     .replaceAll('mat4x4f', 'mat4');
 }
 
-function webgl(canvas: HTMLCanvasElement) {
+async function webgl(canvas: HTMLCanvasElement) {
   const context = canvas.getContext('webgl2', { alpha: false, antialias: true });
   if (!context) throw Error('HD rendering requires WebGPU or WebGL2');
+  // After a loss the canvas keeps its context, which the browser restores later.
+  if (context.isContextLost()) await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('WebGL context was not restored')), 5000);
+    canvas.addEventListener('webglcontextrestored', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
   const gl = context;
   const header = `#version 300 es
 precision highp float;
@@ -1582,7 +1590,14 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
       onLog(`WebGPU unavailable, trying WebGL2: ${error}`);
     }
   }
-  const api = backend ?? webgl(canvas);
+  const api = backend ?? await webgl(canvas);
+  // Settles when this renderer can no longer draw, including after destroy().
+  const lost = backend
+    ? device!.lost.then(info => info.message || info.reason)
+    : new Promise<string>(resolve => canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault(); // Without this the browser never restores the context.
+      resolve('WebGL context lost');
+    }, { once: true }));
   const white = api.texture({ width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) });
   const plain = api.textureSet([white]);
   const triangle = new Float32Array(36);
@@ -2418,6 +2433,7 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
     getStats() {
       return { ...stats };
     },
+    lost,
     isBusy() {
       return api.backend === 'webgpu' && api.isBusy();
     },

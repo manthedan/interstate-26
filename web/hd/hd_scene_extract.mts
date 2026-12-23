@@ -940,8 +940,10 @@ function rasterFunctions(pe: Discovery, decode: typeof import("../recomp/x86_dec
       const emit = sorted.filter((i, j) => direct(i) && sorted[j-1]?.mnemonic === 'push' &&
         sorted[j-2]?.mnemonic === 'push' && cleanup(sorted[j+2], 20));
       if (visible.length !== 1 || emit.length !== 2) continue;
-      const selected = [visible[0], emit[1], road, cockpit].map(i => bodies.get(target(i)));
-      if (new Set(selected).size === 4 && selected.every(value => !!value)) candidates.push(selected);
+      // The road pass also loads parking lots and forecourts into the registry
+      // on first sight. Without it they never reach the HD scene, so it stays.
+      const selected = [visible[0], emit[1], cockpit].map(i => bodies.get(target(i)));
+      if (new Set(selected).size === 3 && selected.every(value => !!value)) candidates.push(selected);
     }
   }
   if (candidates.length !== 1) return null;
