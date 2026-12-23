@@ -300,7 +300,8 @@ export interface RoadWorld {
   missionPath: string
   entities?: Placement[]
   objects?: Placement[]
-  sky?: { sunDir?: number[] | null, sunRgb?: number[], ambientRgb?: number[], fogStart?: number, fogEnd?: number, horizonRgb?: number[], zenithRgb?: number[] }
+  sky?: { sunDir?: number[] | null, sunRgb?: number[], ambientRgb?: number[], fogStart?: number, fogEnd?: number, horizonRgb?: number[], zenithRgb?: number[], moon?: boolean }
+  forest?: boolean
   terrainTexRgba?: MapTile | null | ""
   terrainTexName?: string | null
   roads: Road[]

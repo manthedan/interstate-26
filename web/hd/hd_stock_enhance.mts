@@ -311,7 +311,10 @@ function panelDepth(p: number[], dir: number, panels: number[][]) {
     }
   return best > -0.36 ? best : 0;
 }
-const isLamp = (b: Batch) => b.materialClass === 'emissive' || /^hl[0-9]/i.test(b.texName!);
+// Only car lamps get a molded lens: headlights, tail lamps and brake lamps.
+const isLamp = (b: Batch) => /^(hl\d|\w\w\d\db[bk][ox]\d)/i.test(b.texName!);
+// Flames, smoke, scorch marks and lit bulbs show their own cut-out art.
+const isPicture = (b: Batch) => /^(x[a-z]{2}\d_|blast\.)/i.test(b.texName!) || (b.materialClass === 'emissive' && !isLamp(b));
 function lenses(b: Batch, panels: number[][]) {
   const v = b.vertices;
   if (!v.length || v.length % 72) return;
@@ -709,12 +712,26 @@ export function createStockEnhancer(opts: EnhanceOptions = {}) {
     if (!parts.has(mesh)) parts.set(mesh, enhanceStockGeometry(mesh, opts));
     return parts.get(mesh);
   }
+  // Fences, barriers and roofs repeat a small texture. Other faces only stray
+  // past its edge by rounding, and a few native wheels carry garbage.
+  const repeats = new WeakMap<Float32Array, boolean>();
+  function repeating({ vertices }: Batch) {
+    let found = repeats.get(vertices);
+    if (found === undefined) {
+      let over = 0;
+      for (let i = 6; i < vertices.length; i += 12)
+        for (const v of [vertices[i], vertices[i + 1]]) over = Math.max(over, -v, v - 1);
+      repeats.set(vertices, found = over > 0.5 && over < 1000);
+    }
+    return found;
+  }
   // Attach the concrete tile to a material view, never the shared cap.
   function bindTexture(batch: Batch, image: MapTile | undefined) {
+    if (isPicture(batch)) return batch;
     const tile = texture(image);
     if (!tile?.material) return batch;
     return { ...batch, embeddedTexture: opts.packed ? tile.atlas : tile,
-      ...(opts.packed ? { metallic: 2 } : {}) };
+      ...(opts.packed ? { metallic: repeating(batch) ? 3 : 2 } : {}) };
   }
   // models: Map<asset, decoded GEO>, images: Map<texName, decoded RGBA>,
   // entities: [{asset,xform}] with 3x4 column-major rigid transforms.
@@ -729,15 +746,16 @@ export function createStockEnhancer(opts: EnhanceOptions = {}) {
   }
   return { texture, geometry, enhanceVehicle, bindTexture };
 }
-// Insert before the ordinary WebGPU fs albedo sample. Material Z = 2 reserves the packed atlas path.
+// Insert before the ordinary WebGPU fs albedo sample. Material Z = 2 reserves the packed
+// atlas path, and 3 the same atlas with its first tile repeated.
 export const STOCK_WGSL = `
   let dx=dpdx(o.p);
   let dy=dpdy(o.p);
   let du=dpdx(o.uv);
   let dv=dpdy(o.uv);
   let geom=normalize(cross(dx,dy));
-  if(o.surface.z==2.){
-    let tile=clamp(uv,vec2f(.004),vec2f(.996));
+  if(o.surface.z>=2.){
+    let tile=clamp(select(uv,fract(uv),o.surface.z==3.),vec2f(.004),vec2f(.996));
     let st=tile*vec2f(1.,2./3.);
     let aux=tile*vec2f(.25,1./6.)+vec2f(.125,.75);
     let rgba=sampleColor(st,o.glow.w);
@@ -796,6 +814,6 @@ export const STOCK_WGSL = `
     }
     let range=max(1.,u.horizon.w-u.zenith.w);
     let fog=max(0.,length(o.p-u.eye.xyz)-u.zenith.w)/range;
-    return vec4f(mix(u.horizon.rgb,color,exp2(-fog*fog*4.2)),1.);
+    return vec4f(mix(farRgb(),color,exp2(-fog*fog*4.2)),1.);
   }
 `;

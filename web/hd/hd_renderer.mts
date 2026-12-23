@@ -31,7 +31,7 @@ type Backend = Awaited<ReturnType<typeof webgl>> | Awaited<ReturnType<typeof web
 import { buildDrivableExclusionZones, buildDrivableMesh, buildRoadRibbons, createRoadSurfaceQuery,
   isDrivableSurface, surfaceLift as roadLift } from './hd_road_surface.mts';
 import { isVirtualSlot } from './hd_material_tables.mts';
-import { deriveMissionLighting } from './hd_mission_sky.mts';
+import { deriveMissionLighting, missionHorizon } from './hd_mission_sky.mts';
 import { computeMirrorCamera } from './hd_cockpit_view.mts';
 import { createStockEnhancer, wheelPose, STOCK_WGSL } from './hd_stock_enhance.mts';
 import { createVoxelExperimentRenderer } from './hd_exp_voxel.mts';
@@ -54,7 +54,7 @@ const experiments = new Map([
 // occupied portion of a palette (within WebGL2's guaranteed 16 KiB UBO).
 // Each vertex selects a primitive's first record, hardware instance ID
 // selects its transform. The sun and camera passes read identical records.
-const paletteSize = 160, recordSize = 24, headerSize = 88;
+const paletteSize = 160, recordSize = 24, headerSize = 96;
 const blockBytes = (headerSize + paletteSize * recordSize) * 4;
 // Keep native sampler wrap, filtering and mip chains. A bounded set of
 // independent textures avoids atlas seams, padding and image resampling.
@@ -79,6 +79,8 @@ const fields = {
   car: 'vec4f',
   lamps: 'vec4f',
   blast: 'vec4f',
+  land: 'vec4f',
+  cloud: 'vec4f',
 };
 const stride = 128,
   shadowSize = 2048,
@@ -189,7 +191,8 @@ fn sky(d:vec3f) -> vec3f {
     let star:f32 = smoothstep(0.974,1.0,seed)*(1.0-smoothstep(0.06,0.29,length(fract(stars)-vec2f(0.5))));
     c = c+vec3f(0.76,0.87,1.0)*star*smoothstep(0.025,0.22,h);
     let cloudUv:vec2f = d.xz/(h+0.12)*2.0+vec2f(u.eye.w*0.012,0.0);
-    c = c+u.horizon.rgb*smoothstep(0.42,0.8,noise(cloudUv)*0.7+noise(cloudUv*3.0)*0.3)*0.35;
+    let cover:f32 = smoothstep(0.42,0.8,noise(cloudUv)*0.7+noise(cloudUv*3.0)*0.3);
+    c = mix(c+u.horizon.rgb*cover*0.35,u.cloud.rgb,cover*smoothstep(0.02,0.16,h)*0.85*u.cloud.w);
     let moon:f32 = smoothstep(0.99945,0.99956,s);
     return c+vec3f(0.68,0.82,1.0)*(moon*(1.6+0.54*noise(stars*0.27))+0.19*pow(s,760.0)+0.055*pow(s,82.0));
   }
@@ -199,13 +202,33 @@ fn sky(d:vec3f) -> vec3f {
     let cloud:f32 = noise(p)*0.56+noise(p*2.13)*0.27+noise(p*5.1)*0.12+noise(p*12.0)*0.05;
     let silver:f32 = smoothstep(0.45,0.66,noise(p+vec2f(0.22)));
     let underside:vec3f = mix(vec3f(0.54,0.4,0.36),vec3f(0.95,0.11,0.034),u.lamps.w);
-    let cloudColor:vec3f = mix(underside,mix(vec3f(1.6,1.14,0.8),vec3f(0.19,0.054,0.092),u.lamps.w),silver);
+    let styled:vec3f = mix(underside,mix(vec3f(1.6,1.14,0.8),vec3f(0.19,0.054,0.092),u.lamps.w),silver);
+    let cloudColor:vec3f = mix(styled,u.cloud.rgb*(0.9+1.1*silver),u.cloud.w);
     c = mix(c,cloudColor+gold*pow(s,18.0),smoothstep(0.54,0.73,cloud)*smoothstep(0.025,0.21,h)*0.8);
     let radial:vec2f = vec2f(dot(d,u.lightX.xyz),dot(d,u.lightY.xyz));
     let shafts:f32 = noise(radial/max(length(radial),0.0001)*8.0+vec2f(u.eye.w*0.015));
     c = c+gold*shafts*pow(s,14.0)*0.085;
   }
   return c+vec3f(9.0,5.2,1.6)*smoothstep(0.99972,0.99983,s);
+}
+// The color of far land. By moonlight it stays darker than the sky behind it.
+fn farRgb() -> vec3f {
+  return u.horizon.rgb*(1.0-0.75*step(0.9,u.lamps.z)*u.cloud.w);
+}
+// The authored ring of distant hills: 6000 m away, one tile per 22.5 degrees,
+// with its foot where the ground ends. Land.w is its brightness.
+fn hills(d:vec3f,c:vec3f) -> vec3f {
+  let v:f32 = (d.y/max(length(d.xz),0.0001)+max(u.eye.y,0.0)/2370.0)*5.126;
+  if(u.land.w<=0.0 || v<=0.0 || v>=1.0){return c;}
+  let t:vec4f = panorama(vec2f(atan2(d.x,d.z)/6.2831853,v));
+  let haze:f32 = 0.16+0.84*exp2(-9.0*v);
+  return mix(c,mix(pow(t.rgb,vec3f(2.2))*u.land.w,farRgb(),haze),smoothstep(0.3,0.7,t.a));
+}
+// Night palettes store the ground almost black. The game brightens it around
+// the car, so give moonlight and headlights something to show.
+fn nightLift() -> f32 {
+  if(u.lamps.z<0.9){return 1.0;}
+  return max(1.0,0.024/max(dot(u.land.rgb,vec3f(0.2126,0.7152,0.0722)),0.001));
 }
 fn visibility(lp:vec3f,n:vec3f,nl:f32) -> f32 {
   let edge:f32 = max(abs(lp.x),abs(lp.y));
@@ -239,7 +262,7 @@ fn shade(p:vec3f,normal:vec3f,uv:vec2f,tint:vec4f,lp:vec3f,texel:vec4f,aa:vec2f,
   let kind:f32 = surface.x;
   if(kind==0.0){
     let ray:vec3f = normalize(u.forward.xyz+p.x*u.right.xyz/u.right.w+p.y*u.up.xyz/u.up.w);
-    return vec4f(sky(ray),1.0);
+    return vec4f(hills(ray,sky(ray)),1.0);
   }
   if(kind==12.0){
     return vec4f(vec3f(0.003),0.48*(1.0-smoothstep(0.04,1.0,dot(uv,uv))));
@@ -357,15 +380,16 @@ fn shade(p:vec3f,normal:vec3f,uv:vec2f,tint:vec4f,lp:vec3f,texel:vec4f,aa:vec2f,
       // Replace vertically stretched sand on near-vertical cliffs with
       // sediment bands broken up by world-space erosion.
 
-      let stone:vec3f = vec3f(0.32,0.103,0.044)*(0.45+strata*0.54+erosion*0.40);
+      let stone:vec3f = u.land.rgb*(0.45+strata*0.54+erosion*0.40);
       base = mix(base*vec3f(0.94,0.89,0.85),stone*tint.rgb,rock);
     }
+    base = base*nightLift();
   }
   if(kind==9.0 && u.origin.y==3.0 && (u.origin.w>0.0 || surface.w==3.0)){
     // Loose-surface ribbons carry rut intensity and shoulder fade in tint.
     let grain:f32 = noise(ground*14.0)*0.48+noise(ground*1.6)*0.42;
-    let earth:vec3f = vec3f(0.26,0.125,0.063)*(0.62+grain);
-    base = earth*(vec3f(0.42)+texel.rgb*0.72);
+    let soil:vec3f = pow(texel.rgb,vec3f(2.2));
+    base = mix(soil,vec3f(dot(soil,vec3f(0.2126,0.7152,0.0722))),0.2)*1.35*(0.62+grain)*nightLift();
     if(surface.w!=3.0){
       base = base*tint.rgb;
       coverage = tint.a;
@@ -464,8 +488,10 @@ fn shade(p:vec3f,normal:vec3f,uv:vec2f,tint:vec4f,lp:vec3f,texel:vec4f,aa:vec2f,
     let spread:f32 = 0.76+ahead*0.069;
     let left:f32 = (across-spread)/width;
     let right:f32 = (across+spread)/width;
-    let spill:f32 = across/(1.15+ahead*0.27);
-    let beams:f32 = (exp2(-left*left)+exp2(-right*right)+0.19*exp2(-spill*spill))*exp2(-height*height*1.6)*
+    // The game lights the whole width of the road by moonlight.
+    let moonlit:f32 = step(0.9,u.lamps.z);
+    let spill:f32 = across/(1.15+ahead*0.27+moonlit*(4.0+ahead*0.4));
+    let beams:f32 = (exp2(-left*left)+exp2(-right*right)+(0.19+0.08*moonlit)*exp2(-spill*spill))*exp2(-height*height*1.6)*
       smoothstep(0.0,1.7,ahead)/(1.0+ahead*ahead*0.003);
     let tail:vec2f = vec2f(abs(across)-0.72,along+2.65);
     let bounce:f32 = exp2(-dot(tail,tail)*1.15-abs(delta.y))*smoothstep(2.4,2.95,-along)*smoothstep(0.24,0.7,-delta.y);
@@ -489,7 +515,7 @@ fn shade(p:vec3f,normal:vec3f,uv:vec2f,tint:vec4f,lp:vec3f,texel:vec4f,aa:vec2f,
   var fog:f32 = max(0.0,length(p-u.eye.xyz)-u.zenith.w)/range;
   if(u.origin.y==2.0 && u.origin.w>0.0){fog = fog*0.29;}
   let haze:f32 = exp2(-fog*fog*4.2*exp2(-max(p.y-u.eye.y,0.0)*0.006));
-  return vec4f(mix(u.horizon.rgb,color,haze),coverage);
+  return vec4f(mix(farRgb(),color,haze),coverage);
 }`;
 
 function glsl(src: string) {
@@ -499,6 +525,7 @@ function glsl(src: string) {
       (_, name: string, args: string, type: string) => type + ' ' + name + '(' + args.replace(/(\w+):(\w+)/g, '$2 $1') + ')',
     )
     .replace(/(?:let|var) (\w+):(\w+)/g, '$2 $1')
+    .replaceAll('atan2(', 'atan(')
     .replaceAll('vec4f', 'vec4')
     .replaceAll('vec3f', 'vec3')
     .replaceAll('vec2f', 'vec2')
@@ -580,7 +607,8 @@ vec4 sampleColor(vec2 uv,float slot){
     ${units.map(i => 'case '+i+': return textureGrad(albedo['+i+'],uv,dx,dy);').join('\n')}
     default: return vec4(1.0);
   }
-}`;
+}
+vec4 panorama(vec2 uv){return textureLod(albedo[0],uv,0.0);}`;
   const fs =
     header +
     `
@@ -951,6 +979,7 @@ fn sampleColor(uv:vec2f,slot:f32) -> vec4f {
     default: {return vec4f(1.0);}
   }
 }
+fn panorama(uv:vec2f) -> vec4f {return textureSampleLevel(albedo0,linearSampler,uv,0.0);}
 struct Vary {
   @builtin(position) clip:vec4f,
   @location(0) p:vec3f, @location(1) n:vec3f, @location(2) uv:vec2f,
@@ -1007,7 +1036,7 @@ struct Mask {
     let rec = u.records[u32(slot)+id];
     o.n = transform(normal,rec.x,rec.y,rec.z);
     // Packed lenses use the native color to distinguish red and warm lamps.
-    let lens = rec.mat.x==7.0 && rec.mat.z==2.0;
+    let lens = rec.mat.x==7.0 && rec.mat.z>=2.0;
     o.tint = select(tint,vec4f(1.,1.,1.,tint.a),rec.mat.w==2.0 && !lens)*rec.color;
     o.surface = rec.mat;
     o.glow = rec.glow;
@@ -1026,16 +1055,16 @@ ${film}
 @fragment fn rear(o:Vary) -> @location(0) vec4f {
   if(u.mat.x==0.0){
     let d = normalize(u.forward.xyz+o.p.x*u.right.xyz/u.right.w+o.p.y*u.up.xyz/u.up.w);
-    return vec4f(film(mix(u.horizon.rgb,u.zenith.rgb,smoothstep(0.,.3,d.y))),1.);
+    return vec4f(film(hills(d,mix(u.horizon.rgb,u.zenith.rgb,smoothstep(0.,.3,d.y)))),1.);
   }
   var uv = o.uv*select(1.,.125,o.surface.x==2.);
-  if(o.surface.z==2.){uv = clamp(uv,vec2f(.004),vec2f(.996))*vec2f(1.,2./3.);}
+  if(o.surface.z>=2.){uv = clamp(select(uv,fract(uv),o.surface.z==3.),vec2f(.004),vec2f(.996))*vec2f(1.,2./3.);}
   let texel = sampleColor(uv,o.glow.w);
   if(u.glow.w>0. && texel.a*o.tint.a<.3){discard;}
   let base = texel.rgb*o.tint.rgb;
   let light = u.ambient.rgb+u.sun.rgb*abs(dot(normalize(o.n),normalize(u.lightZ.xyz)));
   let color = pow(base,vec3f(2.2))*select(light,vec3f(4.),o.surface.x==7.)+o.glow.rgb;
-  return vec4f(film(mix(color,u.horizon.rgb,smoothstep(40.,500.,length(o.p-u.eye.xyz)))),1.);
+  return vec4f(film(mix(color,farRgb(),smoothstep(40.,500.,length(o.p-u.eye.xyz)))),1.);
 }
 @fragment fn fs(o:Vary) -> @location(0) vec4f {
   var uv = o.uv*select(1.0,0.125,u.mat.x==2.0);
@@ -1668,6 +1697,7 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
     oz = 0,
     previous: number;
   const frameTimes: number[] = [];
+  let hills: MapTile | null = null, hillSet: TextureSet | undefined;
   let archive: I76Archive,
     pack: (HdPack & {modelTags?(entities: HdEntity[]): Map<number, string>}) | undefined,
     world: RoadWorld | null,
@@ -2046,10 +2076,11 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
           b.embeddedTexture = world!.terrainTexRgba;
         }
         collect(b, 1, b.xform, distance < 450, 0, distance >= 450);
-        if (scatter && distance < 275) {
+        // Trees are part of a forest's skyline. Low cover fades out sooner.
+        if (scatter && distance < (world!.forest ? 700 : 275)) {
           if (!vegetation.has(key)) vegetation.set(key, biome!.patch(x,z));
           for (const batch of vegetation.get(key)) {
-            if (batch.instances?.length === 0) continue;
+            if (batch.instances?.length === 0 || (distance >= 275 && !batch.far)) continue;
             stats.biomeProps += batch.instances ? batch.instances.length / 8 : 1;
             if (batch.instances) draw(batch, 9, batch.xform, distance < 105);
             else collect(batch, 9, batch.xform, distance < 105, 0, true);
@@ -2110,6 +2141,7 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
   function prepareWorld() {
     sky = { ...fallbackSky, ...world?.sky, ...(world?.missionPath && deriveMissionLighting(world, archive)) } as Sky;
     lighting = {};
+    hills = world?.missionPath ? missionHorizon(world, archive) : null;
     zones = world && buildDrivableExclusionZones(world, archive);
     roads = buildRoadRibbons(world!, zones!);
     if (api.backend === 'webgpu') for (const r of roads) {
@@ -2316,7 +2348,16 @@ export async function createHdRenderer(canvas: HTMLCanvasElement, { preferWebGpu
       const cockpit = gpu && camera.mode === 0;
       const rearPass = cockpit && api.mirrorReady(generation);
       const rear = rearPass && computeMirrorCamera(scene);
+      frame.set(light.groundRgb ?? [0.32, 0.103, 0.044], 88);
+      frame.set(light.cloudRgb ?? [0, 0, 0], 92);
+      frame[95] = +(preset === 'mission' && !!light.cloudRgb);
+      frame[91] = hills ? { mission: 1, golden: 0.8, sunset: 0.3, midnight: 0.05 }[preset]! : 0;
       draw(null, 0, identity, false, skyMesh, 3);
+      if (hills) {
+        const image = texture(null, hills);
+        if (hillSet?.textures[0] !== image) hillSet = api.textureSet([image]);
+        draws[count - 1].texture = hillSet!;
+      }
       if (scatter) {
         biome ??= createBiome(scatter, roads, { world: world!, archive, exclusionZones: zones });
         stats.biomeProps = biome.roadside.props;

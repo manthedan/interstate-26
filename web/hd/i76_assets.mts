@@ -250,7 +250,7 @@ function material(name: string, texture: string | null, [r, g, b]: number[], fla
   // untextured tread rubber and let the shader distinguish bright metal.
   if (/whl|wl|wheel|tir|tyre/.test(name)) return 'rubber';
   if (/cact|bush|tree|plnt|plant|fenc|^sh/.test(label)) return 'foliage';
-  if (/flsh|flash|fire|expl|trac|bul|roc|mis|lite|[hbt]lgt|headlight|taillight|muz[fs]/.test(label) ||
+  if (/flsh|flash|fire|expl|trac|bul|lite|[hbt]lgt|headlight|taillight|muz[fs]/.test(label) ||
       ((flags2 & 4) && r > 0.85 && b < 0.35)) return 'emissive';
   const cyan = b > r + 0.16 && g > r + 0.1 && b >= g;
   const darkSpecular = (flags2 & 4) && b < 0.35 && b > r && b >= g;
@@ -463,17 +463,33 @@ function meanRgb(image: MapTile | null | undefined | "", fallback: number[]) {
   return weight ? rgb.map(v => v / weight) : fallback;
 }
 
-function missionSky(archive: I76Archive, worldName: (offset: number) => string | null, palette: Uint8Array | undefined) {
+// The game lights a mission from its start hour: eight three-hour slots, each
+// with a fixed tilt from straight up. The light always leans toward +X.
+const lightSlots = [
+  { tilt: 0.5236, moon: true }, // 22-0
+  { tilt: 1.2217, moon: true }, // 1-3
+  { tilt: 1.309, moon: false }, // 4-6
+  { tilt: 0.9599, moon: false }, // 7-9
+  { tilt: 0.1745, moon: false }, // 10-12
+  { tilt: 0.7854, moon: false }, // 13-15
+  { tilt: 1.2217, moon: false }, // 16-18
+  { tilt: 1.309, moon: false }, // 19-21
+];
+export function missionLight(hour: number) {
+  const { tilt, moon } = lightSlots[Math.floor((hour + 2) % 24 / 3)];
+  return { sunDir: [Math.sin(tilt), Math.cos(tilt), 0], moon };
+}
+
+function missionSky(archive: I76Archive, worldName: (offset: number) => string | null, palette: Uint8Array | undefined, hour: number) {
   const sky = worldName(82), hzd = worldName(134);
   const list = hzd && archive.getBytes(hzd);
   const horizon = list && decoder.decode(list).split(/[\s,]+/).find(Boolean);
   const tile = (name: string | null | undefined) => name && archive.loadTexture(name, palette);
   // Artwork is sRGB. Convert the zenith before blending the sunlit haze.
-  // Keep the original azimuth and lower the elevation for longer shadows.
   return {
     zenithRgb: meanRgb(tile(sky), [0.22, 0.48, 0.79]).map(c => c ** 2.2),
     horizonRgb: meanRgb(tile(horizon), [0.96, 0.78, 0.58]),
-    sunDir: unit([-0.45267873, 0.46, -0.36214298]),
+    ...missionLight(hour),
     sunRgb: [1, 0.91, 0.76], ambientRgb: [0.32, 0.33, 0.37], fogStart: 70, fogEnd: 1600,
   };
 }
@@ -545,7 +561,8 @@ export function parseMission(bytes: Uint8Array | null, archive: I76Archive, miss
   const terrain = terrainFrom(zone, terName ? (archive.getBytes(dir + terName) ?? archive.getBytes(terName)) : null);
   return { missionPath, terName, terrain, paletteRgb, terrainTexName,
     terrainTexRgba: terrainTexName && archive.loadTexture(terrainTexName, paletteRgb),
-    sky: missionSky(archive, worldName, paletteRgb),
+    sky: missionSky(archive, worldName, paletteRgb, wrld && wrld.length >= 151 ? view(wrld).getUint32(147, true) : 15),
+    forest: worldName(95) === 'ngscrng2.sdf',
     objects: missionObjects(structures, archive),
     roads: segments.map(data => roadFrom(data, terrain)).filter(value => !!value) };
 }
@@ -661,7 +678,10 @@ export function createAssetArchive({ files, readFileSync }: {files?: Iterable<[s
     if (!cache.has(key)) {
       const tile = key.endsWith('.tmt') ? tables.getTmtTable(key)?.frames[0][0] ?? key : key;
       const root = tile.replace(/\.(map|m16|pcx|vqm)$/, '').trimEnd();
-      const image = parseM16(getBytes(root + '.m16')) ??
+      // Tracks and riverbeds have one orange 16-bit tile for every map. The
+      // indexed tile takes its color from the mission, like the land around it.
+      const soil = /^[ri]2[dw]/.test(root) ? parseMapTile(getBytes(root + '.map'), paletteRgb) : null;
+      const image = soil ?? parseM16(getBytes(root + '.m16')) ??
         parseMapTile(getBytes(root + '.map'), paletteRgb) ?? parsePcx(getBytes(root + '.pcx')) ??
         parseVqm(getBytes(root + '.vqm'), paletteRgb, getBytes);
       cache.set(key, image);

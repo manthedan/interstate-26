@@ -1,4 +1,5 @@
 import type { Camera, HdScene, RoadRibbon, Placement, RoadWorld, I76Archive, Terrain } from '../../types/hd';
+import { chroma, measure } from './hd_mission_sky.mts';
 import { createTireContactTracker } from './hd_tire_contacts.mts';
 
 // All distances in meters. Highway samples come from the same subdivided
@@ -165,7 +166,22 @@ function strip(data: number[], color: number[], a: number[], b: number[], c: num
   triangle(data, color, a, c, d);
 }
 
-function prototypes() {
+// Rock foot, face and cap, then dry, bleached and shaded leaves.
+const desertTones = [[0.54, 0.29, 0.18], [0.67, 0.38, 0.21], [0.71, 0.43, 0.27],
+  [0.41, 0.43, 0.22], [0.66, 0.53, 0.28], [0.29, 0.27, 0.13]];
+const forestTones = [[0.33, 0.32, 0.29], [0.42, 0.41, 0.37], [0.48, 0.47, 0.43],
+  [0.24, 0.33, 0.17], [0.36, 0.42, 0.2], [0.16, 0.22, 0.12]];
+
+type Paint = (rgb: number[]) => number[];
+// Desert boulders are the mission's own ground, sunlit toward the cap.
+function groundTones(ground: ReturnType<typeof measure>, paint: Paint) {
+  if (!ground) return desertTones;
+  const lift = Math.max(1, 0.03 / Math.max(ground.mean, 0.001));
+  const rock = [1, 1.5, 1.8].map((light) => ground.rgb.map((c) => Math.min(0.85, c * lift * light) ** (1 / 2.2)));
+  return [...rock, ...desertTones.slice(3).map(paint)];
+}
+
+function prototypes(tones: number[][]) {
   const stone: number[] = [],
     leaves: number[] = [];
   function ring(y: number, r: number, shift: number) {
@@ -183,23 +199,23 @@ function prototypes() {
     top = ring(0.68, 0.64, -0.1);
   for (let i = 0; i < 6; i++) {
     const j = (i + 1) % 6;
-    strip(stone, [0.54, 0.29, 0.18], foot[i], ledge[i], ledge[j], foot[j]);
-    strip(stone, [0.67, 0.38, 0.21], ledge[i], top[i], top[j], ledge[j]);
-    triangle(stone, [0.71, 0.43, 0.27], top[i], [0, 0.8, 0], top[j]);
+    strip(stone, tones[0], foot[i], ledge[i], ledge[j], foot[j]);
+    strip(stone, tones[1], ledge[i], top[i], top[j], ledge[j]);
+    triangle(stone, tones[2], top[i], [0, 0.8, 0], top[j]);
   }
   for (let i = 0; i < 15; i++) {
     const a = i * 2.4,
       x = Math.cos(a),
       z = Math.sin(a),
       f = i / 15;
-    const color = i % 4 ? [0.41, 0.43, 0.22] : [0.66, 0.53, 0.28];
+    const color = i % 4 ? tones[3] : tones[4];
     const r = 0.92 - f * 0.7,
       w = 0.15 - 0.09 * f;
     const left = [x * r * 0.58 - z * w, 0.23 + 0.24 * f, z * r * 0.58 + x * w];
     const right = [x * r * 0.58 + z * w, 0.23 + 0.24 * f, z * r * 0.58 - x * w];
     const tip = [x * r, 0.27 + f * 0.84, z * r];
     triangle(leaves, color, left, [0, -0.15, 0], tip);
-    if (i % 3 === 0) triangle(leaves, [0.29, 0.27, 0.13], right, [0, -0.17, 0], tip);
+    if (i % 3 === 0) triangle(leaves, tones[5], right, [0, -0.17, 0], tip);
   }
   return [new Float32Array(stone), new Float32Array(leaves)];
 }
@@ -216,6 +232,27 @@ function bar(data: number[], a: number[], b: number[], r: number, color: number[
   };
   for (const i of [0, 3])
     for (const j of [1, 2]) strip(data, color, side(a, i), side(b, i), side(b, j), side(a, j));
+}
+
+// A one-metre conifer, scaled per instance. Each whorl of flat boughs hangs
+// from the trunk, with its reach taken from the crown's outline.
+function conifer(reach: number[], foot: number, droop: number) {
+  const data: number[] = [], step = (0.94 - foot) / reach.length;
+  bar(data, [0, -0.06, 0], [0, 0.93, 0], 0.011, [0.25, 0.18, 0.13]);
+  reach.forEach((r, j) => {
+    const y = foot + j * step;
+    for (let i = 0; i < 7; i++) {
+      const a = (i * tau) / 7 + j * 1.9, c = Math.cos(a), s = Math.sin(a);
+      const out = r * (0.84 + 0.16 * Math.sin(i * 5 + j * 3)), w = out * 0.42;
+      const tone = 0.8 + 0.2 * Math.sin(i * 3 + j);
+      const tip = [c * out, y - droop * out, s * out], root = [0, y + step * 1.5, 0];
+      const mid = (side: number) => [c * out * 0.66 - side * s * w, y - droop * out * 0.8, s * out * 0.66 + side * c * w];
+      triangle(data, [0.2 * tone, 0.31 * tone, 0.19 * tone], root, mid(1), tip);
+      triangle(data, [0.15 * tone, 0.24 * tone, 0.16 * tone], root, tip, mid(-1));
+    }
+  });
+  triangle(data, [0.2, 0.31, 0.19], [0, 1, 0], [0.03, 0.88, 0], [-0.03, 0.88, 0]);
+  return new Float32Array(data);
 }
 
 // One merged batch for the thin, long-distance silhouettes.
@@ -425,9 +462,10 @@ function place(batch: ReturnType<typeof moving>, x: number, y: number, z: number
   a[i + 7] = Math.sin(roll);
 }
 
-function life(terrain: Terrain, roads: RoadRibbon[], blocked: (x: number, z: number, margin: number) => boolean, excluded: (x: number, z: number, margin: number) => boolean) {
+function life(terrain: Terrain, roads: RoadRibbon[], blocked: (x: number, z: number, margin: number) => boolean, excluded: (x: number, z: number, margin: number) => boolean, forest: boolean) {
   const sites: {x: number, y: number, z: number, angle: number, mill: boolean}[] = [];
-  for (const { route, half } of roads) {
+  // Windmills, pumpjacks and tumbleweeds belong to the desert.
+  for (const { route, half } of forest ? [] : roads) {
     let next = 98;
     for (const [x, z, d, rx, rz] of route) {
       if (d < next) continue;
@@ -493,7 +531,7 @@ function life(terrain: Terrain, roads: RoadRibbon[], blocked: (x: number, z: num
       const wind = 0.31,
         c = Math.cos(wind),
         s = Math.sin(wind);
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 16 && !forest; i++) {
         let seed = seeds[i];
         const speed = 2.9 + 1.6 * Math.sin(i * 4.7);
         const r = 0.54 + 0.22 * Math.cos(i * 3.6);
@@ -567,11 +605,20 @@ export function createBiome(terrain: Terrain, roads: RoadRibbon[], options: {wor
   const world = (options.world ?? options) as RoadWorld & {exclusionZones?: unknown};
   const objects = biomeObjects(world, options.archive!);
   const excluded = sceneryMask(objects, options.archive!, options.exclusionZones ?? world.exclusionZones ?? []);
-  const onRoad = corridors(roads), shapes = prototypes();
+  const onRoad = corridors(roads), forest = !!world.forest;
+  // Plants fade to gray with the land: one mission is black and white.
+  const ground = measure([world.terrainTexRgba]), color = ground ? chroma(ground.rgb) : 1;
+  const paint: Paint = (rgb) => rgb.map((c) => c * color + rgb[1] * (1 - color));
+  const shapes = prototypes(forest ? forestTones : groundTones(ground, paint));
+  // The original art is a narrow spruce and a broader, high-crowned pine.
+  const trees = forest ? [
+    conifer([0.2, 0.185, 0.165, 0.14, 0.115, 0.085, 0.05], 0.1, 0.35),
+    conifer([0.13, 0.2, 0.23, 0.21, 0.165, 0.1], 0.24, 0.12),
+  ] : [];
   const blocked = (x: number, z: number, margin = 0) => onRoad(x, z, margin) || excluded(x, z, margin);
   return {
     onRoad, blocked,
-    life: life(terrain, roads, blocked, excluded),
+    life: life(terrain, roads, blocked, excluded, forest),
     // Use the rendered highway ribbons. Legacy texture names alone also
     // classify visibly paved mission highways as dirt.
     roadside: utilities(terrain, roads, blocked, onRoad),
@@ -606,8 +653,15 @@ export function createBiome(terrain: Terrain, roads: RoadRibbon[], options: {wor
           0.74 + random() * 0.46,
         );
       }
+      const stands: number[][] = trees.map(() => []);
+      for (let i = 0; forest && i < (size * size) / 1700; i++) {
+        const x = random() * size, z = random() * size, height = 7 + random() * 6.5, a = random() * tau;
+        if (blocked(x + x0, z + z0, 8)) continue;
+        stands[+(random() < 0.4)].push(x, terrain.heightAt(x + x0, z + z0), z, height,
+          Math.cos(a), Math.sin(a), 1, 0.8 + random() * 0.4);
+      }
       // Bake sparse Joshua trees and stacked, undercut cap rocks into one patch.
-      for (let i = 0; i < (size * size) / 4800; i++) {
+      for (let i = 0; !forest && i < (size * size) / 4800; i++) {
         const x = random() * size,
           z = random() * size,
           y = terrain.heightAt(x + x0, z + z0);
@@ -628,7 +682,7 @@ export function createBiome(terrain: Terrain, roads: RoadRibbon[], options: {wor
             }
           }
         } else if (slope < 0.7) {
-          const bark = [0.29, 0.19, 0.12],
+          const bark = paint([0.29, 0.19, 0.12]),
             fork = [x + 0.27, y + 1.85, z];
           bar(accents, [x, y - 0.5, z], fork, 0.26, bark);
           for (let j = 0; j < 5; j++) {
@@ -644,7 +698,7 @@ export function createBiome(terrain: Terrain, roads: RoadRibbon[], options: {wor
               const [u, v, w] = tip;
               triangle(
                 accents,
-                l % 3 ? [0.34, 0.37, 0.15] : [0.52, 0.44, 0.18],
+                paint(l % 3 ? [0.34, 0.37, 0.15] : [0.52, 0.44, 0.18]),
                 [u - 0.19 * Math.sin(b), v - 0.32, w + 0.19 * Math.cos(b)],
                 [u + 0.19 * Math.sin(b), v, w - 0.19 * Math.cos(b)],
                 [u + 0.76 * Math.cos(b), v + h, w + 0.76 * Math.sin(b)],
@@ -653,9 +707,10 @@ export function createBiome(terrain: Terrain, roads: RoadRibbon[], options: {wor
           }
         }
       }
-      const batches: {vertices: Float32Array, instances?: Float32Array, xform: number[]}[] = groups.map((data, i) => ({
-        vertices: shapes[i],
+      const batches: {vertices: Float32Array, instances?: Float32Array, far?: boolean, xform: number[]}[] = [...groups, ...stands].map((data, i) => ({
+        vertices: [...shapes, ...trees][i],
         instances: new Float32Array(data),
+        far: i >= groups.length,
         xform: [1, 0, 0, 0, 1, 0, 0, 0, 1, x0, 0, z0],
       }));
       if (accents.length) batches.push({ vertices: new Float32Array(accents), xform: batches[0].xform });
