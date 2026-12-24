@@ -8,19 +8,23 @@ locally. Your files stay on your device.
 
 ## Take it for a spin
 
-With Python 3.10+, Node.js 22.18+, npm and an activated Emscripten SDK (tested
-with 6.0.5), run these commands from the repository root.
+Play now at **[interstate-26.pages.dev](https://interstate-26.pages.dev)** in a
+recent desktop Chromium browser. Drop the installed folder or use the picker.
+Use legally owned GOG files or compatible installed CD files. The GOG releases
+are the tested targets. Raw discs, installers and other executable versions may
+need conversion or may fail.
+
+To build and run it yourself, install Python 3.10+, Node.js 22.18+, npm and an
+activated Emscripten SDK (tested with 6.0.5), then run these commands from the
+repository root.
 
 ```sh
 python3 tools/lift/build_static_site.py --out dist
 node web/native_worker/playable_server.mts --static dist 8768
 ```
 
-Open http://127.0.0.1:8768 in a recent desktop Chromium browser. Drop the
-installed folder or use the picker. Use legally owned GOG files or compatible
-installed CD files. The GOG releases are the tested targets. Raw discs,
-installers and other executable versions may need conversion or may fail.
-If you already have the unpacked CI site artifact in dist, skip the build.
+Then open http://127.0.0.1:8768. If you already have the unpacked CI site
+artifact in dist, skip the build.
 
 - Drive with WASD, Auto-Reverse or a gamepad. Try the F1 cockpit with
   live gauges and rear-view mirror. Press M for the Road Atlas.
@@ -42,7 +46,8 @@ If you already have the unpacked CI site artifact in dist, skip the build.
   downloads them as one file and **Restore Saves** replaces them from it.
   Clearing the browser's site data deletes your saves, so keep a backup.
 - Play over a WebRTC peer mesh with remote motion smoothing. Direct P2P
-  lets you exchange offers and answers manually. Room codes use signaling.
+  lets you exchange offers and answers manually. Room codes use signaling,
+  which the public site doesn't run, so pair manually there.
 
 ## Publish the static site
 
