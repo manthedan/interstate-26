@@ -82,6 +82,7 @@ struct PlayableWin32 {
     uint32_t now, error, main, focus, active, cursor, buttons;
     uint32_t tick_polls, mm_polls, key_polls;
     int32_t x, y, show_count;
+    int moved;
     uint8_t down[256], pressed[256], toggle[256];
     Message queue[QSIZE], last;
     unsigned head, count;
@@ -429,6 +430,15 @@ static int next_message(PlayableRuntime *rt, uint32_t dst, uint32_t hwnd, uint32
             if (m.id == WM_PAINT) yield_frame(rt);
             return !wait || m.id != WM_QUIT;
         }
+        /* A cursor that the program moved reports its place once the queue is empty.
+         * The ending credits start on this message. */
+        Message m = {input_target(w), WM_MOUSEMOVE, mouse_flags(w), point(w->x, w->y), w->now, w->x, w->y, mods(w)};
+        if (w->moved && m.hwnd && (!hwnd || m.hwnd == hwnd) && ((!low && !high) || (low <= m.id && m.id <= high))) {
+            w->moved = !remove;
+            w->last = m;
+            g_write(rt->g, dst, &m, 28);
+            return 1;
+        }
         yield_frame(rt);
         if (!wait || !rt->on_frame_yield || rt->quit_requested) return wait ? -1 : 0;
     }
@@ -514,6 +524,7 @@ IMPORT(input) {
     if (IS("SetCursorPos")) {
         w->x = a;
         w->y = A(1);
+        w->moved = 1;
         RET(2, 1);
     }
     if (IS("ShowCursor")) {

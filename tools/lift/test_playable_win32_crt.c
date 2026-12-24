@@ -467,6 +467,13 @@ static void input_test(void) {
     assert(U("PostMessageA", h, 15, 0, 0) && U("PostMessageA", h, 500, 0, 0));
     assert(U("PeekMessageA", MSG, h, 500, 500, 1) && g_u32(&mem, MSG + 4) == 500);
     assert(take() == 15 && yields == 2);
+    /* Moving the cursor reports one mouse move, after everything that was posted. */
+    assert(U("SetCursorPos", 40, 50) && U("SetCursorPos", 30, 60) && U("PostMessageA", h, 1000, 0, 0));
+    assert(take() == 1000 && U("PeekMessageA", MSG, 0, 0, 0, 0) && g_u32(&mem, MSG + 4) == 512);
+    assert(take() == 512 && g_u32(&mem, MSG) == h && g_u32(&mem, MSG + 12) == (60u << 16 | 30));
+    assert(!U("PeekMessageA", MSG, 0, 0, 0, 1) && yields == 3);
+    assert(U("SetCursorPos", 30, 60) && !U("PeekMessageA", MSG, 0, 256, 264, 1) && !U("PeekMessageA", MSG, h + 1, 0, 0, 1));
+    assert(take() == 512 && yields == 5);
     for (unsigned i = 0; i < 512; i++)
         assert(U("PostMessageA", h, 1000, i, 0));
     assert(!U("PostMessageA", h, 1000, 0, 0));
