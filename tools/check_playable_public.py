@@ -15,6 +15,19 @@ PRIVATE = re.compile(
     rb'(?:\.\d{1,3}){2,3}\b', re.I)
 FORBIDDEN = re.compile(
     r'roanish|open76|lzo|softfloat|functions\.c|^(?:lib/|tools/oracle/|src/(?!native/))', re.I)
+# The only pictures allowed, used by the README. They show game art, so each one is pinned.
+SCREENSHOTS = {
+    'docs/screenshots/1997-vs-hd.jpg':
+        'e1dfb8b027330bd388e0624b6c7941ebc2d7b9a4425ab3623621efc34d5368d1',
+    'docs/screenshots/comic-style.jpg':
+        'e2a5026ed24463b5d9572b90cf20b43dc882d1a9cd2a08cb82ed78024e7a9010',
+    'docs/screenshots/nitro-snow.jpg':
+        '1471878d192f973e49a6f9c3caf50daa74cb1ec5dbc5c66c46b441d0d4d2436d',
+    'docs/screenshots/target-destroyed.jpg':
+        '1151c8efaa16bc1cb7793f51e7d35bf5f7d40ff44548d6ab0b70aa2f85eb50a2',
+    'docs/screenshots/telephone-pole.jpg':
+        '8e035c7f9f9cee3fcd91af2add9f337d5cab3a66f3c6671d5a9a775e60604a11',
+}
 LGPL = 'dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551'
 
 
@@ -23,6 +36,10 @@ def audit(files):
     if listed != sorted(files):
         raise SystemExit(f'Unexpected or missing sources: {set(listed) ^ files.keys()}')
     for name, data in files.items():
+        if name in SCREENSHOTS:
+            if hashlib.sha256(data).hexdigest() != SCREENSHOTS[name]:
+                raise SystemExit(f'Unapproved picture: {name}')
+            continue
         p = PurePosixPath(name)
         if (not name or any(ord(c) < 32 for c in name)
                 or p.is_absolute() or '..' in p.parts or str(p) != name or '\\' in name

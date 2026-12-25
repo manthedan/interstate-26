@@ -5,6 +5,11 @@ LICENSES/LGPL-2.1-or-later.txt
 PUBLIC_FILES.txt
 README.md
 THIRD-PARTY.md
+docs/screenshots/1997-vs-hd.jpg
+docs/screenshots/comic-style.jpg
+docs/screenshots/nitro-snow.jpg
+docs/screenshots/target-destroyed.jpg
+docs/screenshots/telephone-pole.jpg
 src/native/cpu.c
 src/native/cpu.h
 src/native/guest_mem.h

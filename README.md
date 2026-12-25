@@ -6,6 +6,16 @@ a browser worker discovers the x86 code, compiles it to WebAssembly with the v3
 recompiler and links it to the clean-room runtime. The browser caches the compilation
 locally. Your files stay on your device.
 
+![One frame split down the middle: the 1997 picture on the left, the HD remaster on the right](docs/screenshots/1997-vs-hd.jpg)
+
+*The same moment in 1997 and in HD. Press F9 to switch while you drive.*
+
+| Interstate '76 | Nitro Pack |
+|---|---|
+| ![An enemy car wrapped around a telephone pole in a burst of sparks](docs/screenshots/telephone-pole.jpg) | ![A camper van fighting an armed jeep in the snow at sunset](docs/screenshots/nitro-snow.jpg) |
+| **Target destroyed** | **Comic style (F7)** |
+| ![A car exploding beside a desert highway](docs/screenshots/target-destroyed.jpg) | ![An orange muscle car firing its guns, drawn in a comic book style](docs/screenshots/comic-style.jpg) |
+
 ## Take it for a spin
 
 Play now at **[interstate-26.pages.dev](https://interstate-26.pages.dev)** in a
@@ -81,9 +91,10 @@ downloads it with npx. The site has no runtime npm dependencies.
 
 ## Source and credits
 
-This independent compatibility project includes no game assets, executables,
-captures or translated game binaries. Keep your files and generated guest code
-private. Game names and artwork belong to their respective owners.
+This independent compatibility project includes no game files, executables or
+translated game binaries. Keep your files and generated guest code private.
+Game names and artwork belong to their respective owners, including the
+artwork in the screenshots above, which the MIT license doesn't cover.
 
 Original project code is MIT licensed. The modified libsmacker decoder is
 LGPL-2.1-or-later. See [THIRD-PARTY.md](THIRD-PARTY.md) for changes, matching
